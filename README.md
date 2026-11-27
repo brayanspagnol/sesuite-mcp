@@ -30,14 +30,14 @@ SE Suite, inicia o workflow e documenta tudo.
 
 ## Recursos
 
-- 🧾 **Formulários**: gera tabela, campos e layout automático em seções de duas colunas, e importa sem
+- **Formulários**: gera tabela, campos e layout automático em seções de duas colunas, e importa sem
   passar pelo assistente da tela.
-- 🔀 **Processos**: etapas com vários botões (avançar, devolver, cancelar), retornos e fins
+- **Processos**: etapas com vários botões (avançar, devolver, cancelar), retornos e fins
   "Finalizado" ou "Cancelado".
-- 🚀 **Publicação**: importa e libera a revisão do processo, deixando pronto para uso.
-- ▶️ **Workflow**: inicia instâncias, lista tarefas, executa etapas e preenche o formulário pelos rótulos dos campos.
-- 📚 **Documentação**: transforma qualquer processo ou formulário exportado em Markdown.
-- 🔐 **Login de verdade**: você entra pelo navegador (SSO e MFA funcionam); o MCP nunca vê senha nem cookie.
+- **Publicação**: importa e libera a revisão do processo, deixando pronto para uso.
+- **Workflow**: inicia instâncias, lista tarefas, executa etapas e preenche o formulário pelos rótulos dos campos.
+- **Documentação**: transforma qualquer processo ou formulário exportado em Markdown.
+- **Login de verdade**: você entra pelo navegador (SSO e MFA funcionam); o MCP nunca vê senha nem cookie.
 
 ## Como funciona
 
