@@ -1,0 +1,97 @@
+"""Sessão no SE Suite através de um navegador real.
+
+O usuário faz login na janela que o MCP abre (perfil próprio, separado do navegador do dia a dia).
+Toda chamada HTTP roda dentro dessa página com fetch(): o MCP nunca lê senha nem cookie, e
+SSO, MFA e servidores com cadeia TLS incompleta funcionam como no uso normal.
+"""
+import asyncio
+import base64
+import os
+from pathlib import Path
+
+from playwright.async_api import async_playwright
+
+_FETCH = """
+async (a) => {
+  const init = {method: a.method, credentials: 'include', headers: {}};
+  if (a.json !== null) { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(a.json); }
+  else if (a.form !== null) { init.body = new URLSearchParams(a.form); }
+  else if (a.file !== null) {
+    const bin = Uint8Array.from(atob(a.file.b64), c => c.charCodeAt(0));
+    const fd = new FormData(); fd.append(a.file.field, new Blob([bin]), a.file.name); init.body = fd;
+  }
+  const r = await fetch(a.path, init);
+  let body;
+  if (a.binary) {
+    const b = new Uint8Array(await r.arrayBuffer()); let s = '';
+    for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+    body = btoa(s);
+  } else body = await r.text();
+  return {status: r.status, body, disposition: r.headers.get('content-disposition')};
+}
+"""
+
+
+class NotLoggedIn(RuntimeError):
+    pass
+
+
+class Session:
+    def __init__(self, base_url: str, profile_dir: str | None = None, executable: str | None = None):
+        self.base_url = base_url.rstrip("/")
+        self.profile_dir = Path(profile_dir or Path.home() / ".cache" / "sesuite-mcp" / "profile")
+        self.executable = executable
+        self._pw = self._ctx = self.page = None
+
+    @classmethod
+    def from_env(cls) -> "Session":
+        url = os.environ.get("SESUITE_URL")
+        if not url:
+            raise RuntimeError("defina SESUITE_URL com o endereço do SE Suite, ex.: https://se.empresa.com.br")
+        return cls(url, os.environ.get("SESUITE_PROFILE_DIR"), os.environ.get("SESUITE_BROWSER"))
+
+    async def open(self):
+        if self.page and not self.page.is_closed():
+            return
+        self.profile_dir.mkdir(parents=True, exist_ok=True)
+        self._pw = await async_playwright().start()
+        kw = {"headless": False, "no_viewport": True}
+        if self.executable:
+            kw["executable_path"] = self.executable
+        else:
+            kw["channel"] = os.environ.get("SESUITE_BROWSER_CHANNEL", "chrome")
+        self._ctx = await self._pw.chromium.launch_persistent_context(str(self.profile_dir), **kw)
+        self.page = self._ctx.pages[0] if self._ctx.pages else await self._ctx.new_page()
+        await self.page.goto(f"{self.base_url}/softexpert/workspace")
+
+    async def close(self):
+        if self._ctx:
+            await self._ctx.close()
+        if self._pw:
+            await self._pw.stop()
+        self._pw = self._ctx = self.page = None
+
+    async def request(self, method: str, path: str, *, json=None, form=None, file=None, binary=False) -> dict:
+        """file: (campo, nome, bytes). Retorna {status, body, disposition}; body em base64 se binary."""
+        if not self.page or self.page.is_closed():
+            raise NotLoggedIn("navegador do SE Suite não está aberto: use se_login")
+        f = None if file is None else {"field": file[0], "name": file[1], "b64": base64.b64encode(file[2]).decode()}
+        return await self.page.evaluate(_FETCH, {"method": method, "path": path, "json": json, "form": form,
+                                                 "file": f, "binary": binary})
+
+    async def logged_in(self) -> bool:
+        r = await self.request("GET", "/softexpert/rest-read/v1/process/import/check")
+        return r["status"] in (200, 204)
+
+    async def wait_login(self, timeout: float = 600) -> bool:
+        await self.open()
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while loop.time() < deadline:
+            try:
+                if await self.logged_in():
+                    return True
+            except Exception:  # página ainda navegando durante o login
+                pass
+            await asyncio.sleep(3)
+        return False

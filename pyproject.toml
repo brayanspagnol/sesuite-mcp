@@ -1,0 +1,20 @@
+[project]
+name = "sesuite-mcp"
+version = "0.1.0"
+description = "Servidor MCP para criar formulários, processos e workflows no SoftExpert SE Suite"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "mcp>=2.3",
+    "playwright>=1.45",
+]
+
+[project.scripts]
+sesuite-mcp = "sesuite_mcp.server:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/sesuite_mcp"]
