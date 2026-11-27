@@ -11,8 +11,11 @@ agente e nada é gravado.
 |---|---|---|
 | `carregar` | Ao abrir o formulário (em qualquer etapa do workflow) | não |
 | `salvar` | Antes de gravar o formulário (não impede a gravação) | não |
-| `alterar` | Quando o campo muda (texto, data, caixa de seleção, lista) | sim, o campo |
+| `alterar` | Quando o campo muda (texto, data, caixa de seleção, opção, lista) | sim, o campo |
 | `clique` | Clique em um botão | sim, o botão |
+
+Por baixo, o SE usa códigos diferentes conforme o campo: texto e data `2`, clique `4` (botão, caixa de seleção e
+cada opção de um grupo), lista `3`, carregar `5`, salvar `6`. O MCP escolhe o código certo.
 
 Cada evento guarda **uma** fórmula. Regras declarativas do mesmo evento (e do mesmo campo) são juntadas numa
 fórmula só, que substitui a anterior daquele evento.
@@ -76,8 +79,19 @@ A regra `salvar` roda antes de gravar, mas o SE ignora o resultado dela no workf
 campos ou avisar, não para impedir. Para impedir que a etapa avance sem um dado, torne o campo obrigatório
 (`require`), por exemplo numa regra `alterar` ou `carregar` condicionada.
 
-Campos são encontrados pelo identificador da coluna, pelo identificador do item ou pelo rótulo. Seções e
-botões precisam de identificador: `se_build_form` cria `"sec" + título` (ou o `id` informado).
+Campos são encontrados pelo identificador da coluna, pelo identificador do item ou pelo rótulo; quando uma
+seção e um campo têm o mesmo rótulo, vale o campo (use o `id` da seção). Seções e botões precisam de
+identificador: `se_build_form` cria `"sec" + título` (ou o `id` informado).
+
+### Tipos de campo
+
+| Campo | Condição | Observações |
+|---|---|---|
+| Texto, texto longo, data | `equals`, `in`, `empty`... | |
+| Caixa de seleção | `checked` | o SE devolve `'true'`/`'false'` |
+| Grupo de opções (rádio) | `equals`/`in` pelo texto da opção | o SE guarda o número da opção (1, 2, 3...); o MCP converte. A regra `alterar` vai para o clique de cada opção |
+| Lista (combo de outra tabela) | `equals`/`in` pelo valor da coluna exibida | lida com `VALORLISTA('tabela';'relacionamento';'coluna')`; aceita exibir/ocultar/exigir/limpar, não `fill` |
+| Botão | — | `clique` e `run` |
 
 Use `dry_run: true` para ver as fórmulas geradas sem gravar.
 
@@ -115,6 +129,7 @@ Regras que o compilador cobra:
 | Função | Uso |
 |---|---|
 | `VALORCAMPO('tabela';'coluna')` | valor de um campo |
+| `VALORLISTA('tabela';'relacionamento';'coluna')` | valor escolhido numa lista |
 | `ACAO(hab; desab; obrig; opcional; exibir; ocultar; limpar; recarregar; preencher; valores...)` | ação em campos; cada posição recebe colunas separadas por vírgula |
 | `ACAOGRUPO('idSecao';'ops';'')` | ação em todos os campos de uma seção |
 | `ACAOITEMGRAFICO('id';'ops';valor)` | ação no item gráfico (seção, botão, rótulo); com valor, troca o texto |
@@ -132,6 +147,13 @@ compila). Para esconder uma seção inteira:
 `ACAOGRUPO('secX';'Desabilitar,Não requerido,Ocultar';'')` + `ACAOITEMGRAFICO('secX';'Ocultar';'')`.
 
 ### Padrões vistos em formulários reais
+
+Num formulário grande de chamado operacional (cerca de 230 regras) aparecem:
+
+- **Opções em cascata**: cada opção (rádio) tem uma regra de clique que bloqueia o grupo anterior, limpa as
+  opções concorrentes e exibe só o grupo seguinte (`ACAOGRUPO` + `ACAO` com a lista de campos a limpar).
+- **Lista que define o resto**: a regra `alterar` da lista lê o código escolhido com `VALORLISTA` e preenche
+  campos auxiliares (categoria, tipo) que outras regras usam.
 
 - **Comportamento por etapa**: uma regra `carregar` lê `ATIVIDADE('Identificador')` e, para cada etapa, mostra a seção
   daquela etapa, bloqueia as anteriores e define os obrigatórios.

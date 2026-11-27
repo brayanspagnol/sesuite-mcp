@@ -2,7 +2,9 @@
 
 O modelo empresta um registro de cada tipo (tabela, atributo, item de tela); tudo recebe OIDs novos.
 Requisitos do modelo: uma seção (FieldSet), um título e um campo de cada tipo usado (texto, texto longo, data).
-Caixa de seleção e botão são derivados do campo de texto e do título quando o modelo não os tem.
+Caixa de seleção, grupo de opções e botão são derivados do campo de texto e do título quando o modelo não os
+tem. Lista (combo ligado a outra tabela) não é gerada: o import do SE não cria o relacionamento; para opções
+fixas use o grupo de opções ("radio").
 """
 import copy
 import re
@@ -25,7 +27,8 @@ def _slug(text: str) -> str:
 
 def build_form(template: dict, idform: str, name: str, table: str, sections: list[dict]) -> dict:
     """sections: [{"title": "Solicitação", "id": "secSolicitacao", "fields": [{"id": "nome", "label": "Nome",
-    "type": "text", "required": True}, {"id": "buscar", "label": "Buscar", "type": "button"}]}].
+    "type": "text", "required": True}, {"id": "buscar", "label": "Buscar", "type": "button"},
+    {"id": "tipo", "label": "Tipo", "type": "radio", "options": ["Entrega", "Coleta"]}]}].
     O "id" da seção (opcional; padrão "sec" + título) é o que as regras usam para exibir/ocultar a seção.
     table: identificador da tabela nova (minúsculas, sem espaço)."""
     if not IDENT.match(table):
@@ -73,8 +76,8 @@ def build_form(template: dict, idform: str, name: str, table: str, sections: lis
         order.append(panel)
         for f in sec["fields"]:
             kind = f.get("type", "text")
-            if kind not in (*KINDS, "button"):
-                raise ValueError(f"tipo de campo '{kind}' não suportado; use {sorted([*KINDS, 'button'])}")
+            if kind not in (*KINDS, "button", "radio"):
+                raise ValueError(f"tipo de campo '{kind}' não suportado; use {sorted([*KINDS, 'button', 'radio'])}")
             if not IDENT.match(f["id"]) or f["id"] in seen:
                 raise ValueError(f"identificador de campo inválido ou repetido: {f['id']}")
             seen.add(f["id"])
@@ -83,6 +86,24 @@ def build_form(template: dict, idform: str, name: str, table: str, sections: lis
                 it.update(fgtype=seform.BUTTON, nmlabel=f["label"], idstruct=f["id"], oid=secrets.token_hex(16),
                           oidrefstruct=secrets.token_hex(16))
                 order.append(it)
+                continue
+            if kind == "radio":  # grupo: um atributo numérico, um item por opção com o valor 1..n
+                opts = f.get("options") or []
+                if len(opts) < 2:
+                    raise ValueError(f"opções '{f['label']}': informe ao menos 2 em 'options'")
+                a = copy.deepcopy(attrs_tpl.get("3") or attrs_tpl["1"])
+                a.update(fgtypeattribute="3", oid=secrets.token_hex(16), oidattrmodel=secrets.token_hex(16), idname=f["id"],
+                         nmlabel=f["label"], cdtranslation=None, cdtranslationhelp=None, oidefaultvalue=None)
+                attrs[a["oidattrmodel"]] = a
+                cap = copy.deepcopy(items_tpl[seform.LABEL])
+                cap.update(nmlabel=f["label"], oid=secrets.token_hex(16), oidrefstruct=secrets.token_hex(16))
+                order.append(cap)
+                for i, opt in enumerate(opts, 1):
+                    it = copy.deepcopy(items_tpl[seform.TEXT])
+                    it.update(fgtype=seform.RADIO, oid=secrets.token_hex(16), oidrefstruct=secrets.token_hex(16), nmlabel=opt,
+                              idstruct=f"{f['id']}{i}", nmvalue=str(i), oidattributemodel=a["oidattrmodel"],
+                              fgrequired="1" if f.get("required") else "2")
+                    order.append(it)
                 continue
             item_type, attr_type = KINDS[kind]
             src_item, src_attr = (item_type, attr_type) if item_type in items_tpl and attr_type in attrs_tpl \

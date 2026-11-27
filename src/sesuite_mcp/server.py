@@ -126,6 +126,7 @@ async def se_execute_step(record_key: str, step: str | None = None, action: str 
     """Executa uma etapa habilitada da instância.
 
     values: campos do formulário da etapa, pelo rótulo exibido (ex.: {"Nome do solicitante": "Ana"}).
+    Caixa de seleção: {"Urgente": true}; grupo de opções: o rótulo da opção escolhida, {"Avaria": true}.
     Campos não informados mantêm o valor atual.
     """
     return await workflow.execute_step(session(), record_key, step, action, values)
@@ -137,8 +138,10 @@ def se_build_form(template_seform: str, idform: str, name: str, table: str, sect
 
     template_seform: um formulário exportado do próprio ambiente, usado como modelo (precisa ter seção, título
     e campos dos tipos usados). sections: [{"title": "Solicitante", "id": "secSolicitante", "fields": [{"id": "nome",
-    "label": "Nome", "type": "text|textarea|date|checkbox|button", "required": true}]}].
+    "label": "Nome", "type": "text|textarea|date|checkbox|button", "required": true},
+    {"id": "tipo", "label": "Tipo", "type": "radio", "options": ["Entrega", "Avaria", "Outros"]}]}].
     O "id" da seção (opcional, padrão "sec" + título) é usado pelas regras para exibir/ocultar a seção inteira.
+    Lista ligada a outra tabela não é gerada (o import do SE não cria o relacionamento): use "radio".
     table: identificador da tabela nova.
     """
     doc = form_builder.build_form(seform.loads(_read(template_seform)), idform, name, table, sections)
@@ -173,7 +176,10 @@ async def se_form_rules(form_seform: str, rules: list[dict], dry_run: bool = Fal
     "text": {"idDoRotulo": "texto"}, "alert": "mensagem", "run": ["idDoBotao"].
     "salvar" roda antes de gravar (bom para preencher ou avisar), mas não impede a gravação: para exigir
     um campo use "require".
-    Campos são achados pelo identificador da coluna, identificador do item ou rótulo; seções pelo "id".
+    Campos são achados pelo identificador da coluna, identificador do item ou rótulo (campo vence seção de
+    mesmo nome); seções pelo "id". Grupo de opções: compare pelo texto da opção ("equals": "Outros") e
+    "alterar" vale para o clique em qualquer opção. Lista já existente no formulário: lida com VALORLISTA e
+    aceita ações (exibir, exigir...), mas não "fill".
     Regras do mesmo evento/campo viram uma fórmula só, que substitui a anterior do evento.
     dry_run=true só devolve as fórmulas geradas, sem gravar.
     """
@@ -183,7 +189,7 @@ async def se_form_rules(form_seform: str, rules: list[dict], dry_run: bool = Fal
         return built
     out = []
     for r in built:
-        res = await formrules.save_rule(session(), doc, r["event"], r["source"], r["field"])
+        res = await formrules.save_rule(session(), doc, r["event"], r["source"], r["field"], r["item"])
         out.append({**res, "source": r["source"]})
     return out
 

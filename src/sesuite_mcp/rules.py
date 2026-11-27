@@ -33,27 +33,47 @@ SOURCES = {  # valores do contexto do workflow; o compilador do servidor só ace
     "etapa": "ATIVIDADE('Identificador')", "etapa_nome": "ATIVIDADE('Nome')",
     "instancia": "IDENTIFICADORSESUITE()", "titulo": "TITULOPROCESSO()", "hoje": "HOJE()",
 }
+OPTION_NAMES = {"ATIVIDADE": ("Identificador", "Nome"), "USUARIOLOGADO": ("Login", "Matrícula", "Nome", "Código"),
+                "INICIADOR": ("Login", "Matrícula", "Nome"), "SOLICITANTE": ("Login", "Matrícula", "Nome")}
 CODES = json.loads((Path(__file__).parent / "data" / "formula_codes.json").read_text())
 
 
 def _items(doc: dict) -> tuple[str, list[dict]]:
     F = doc["form"]
     cols = {a["oidattrmodel"]: a["idname"] for a in F["AttListData"].values()}
+    names = {a["oidattrmodel"]: a.get("nmlabel") for a in F["AttListData"].values()}  # rótulo do grupo de opções
+    refs = F.get("referenceList") or {}
+    refs = {r["oid"]: r.get("idname") for r in (refs.values() if isinstance(refs, dict) else refs)}
     return F["entityList"][F["oidentity"]]["idname"], [
         {"oid": oid, "type": it["fgtype"], "label": it.get("nmlabel"), "id": it.get("idstruct"),
-         "column": cols.get(it.get("oidattributemodel") or "")} for oid, it in F["itemList"].items()]
+         "column": cols.get(it.get("oidattributemodel") or ""), "value": it.get("nmvalue"),
+         "attr_label": names.get(it.get("oidattributemodel") or ""),
+         # lista: relacionamento com a tabela-lista e a coluna exibida (lidos com VALORLISTA)
+         "ref": refs.get(it.get("oidreference") or ""), "refcol": cols.get(it.get("oidattmodeltoview") or "")}
+        for oid, it in F["itemList"].items()]
 
 
 def _find(items: list[dict], name: str) -> dict:
-    """Item pelo identificador da coluna, identificador do item ou rótulo (nessa ordem)."""
-    for match in (lambda i: name in (i["column"], i["id"]), lambda i: i["label"] == name,
-                  lambda i: (i["label"] or "").strip().casefold() == name.strip().casefold()):
+    """Item pelo identificador da coluna, identificador do item ou rótulo (nessa ordem); no rótulo, campos
+    vencem legendas e seções. As opções de um grupo (rádio) compartilham a coluna e contam como um campo só."""
+    norm = lambda t: (t or "").strip().casefold()
+    for match in (lambda i: name in (i["column"], i["id"], i["ref"]), lambda i: name in (i["label"], i["attr_label"]),
+                  lambda i: norm(name) in (norm(i["label"]), norm(i["attr_label"]))):
         found = [i for i in items if match(i)]
-        if len(found) == 1:
+        fields = [i for i in found if i["column"] or i["ref"]]
+        found = fields or found
+        if found and len({i["column"] or i["oid"] for i in found}) == 1:
             return found[0]
         if found:
             raise ValueError(f"'{name}' é ambíguo ({len(found)} itens); use o identificador da coluna ou da seção")
     raise ValueError(f"'{name}' não existe no formulário")
+
+
+def _group(items: list[dict], it: dict) -> list[dict]:
+    """Todas as opções do grupo de um item de rádio (ou só o próprio item)."""
+    if it["type"] != seform.RADIO or not it["column"]:
+        return [it]
+    return [i for i in items if i["type"] == seform.RADIO and i["column"] == it["column"]]
 
 
 def _lit(value) -> str:
@@ -77,14 +97,24 @@ class _Formula:
         return self.vars[key]
 
     def column(self, name: str) -> str:
+        """Identificador usado nas listas do ACAO: coluna do campo ou relacionamento da lista."""
         it = _find(self.items, name)
-        if not it["column"]:
+        if not (it["column"] or it["ref"]):
             raise ValueError(f"'{name}' não é um campo com coluna na tabela")
-        return it["column"]
+        return it["column"] or it["ref"]
 
     def read(self, name: str) -> str:
+        it = _find(self.items, name)
+        if it["ref"]:
+            return self.var(("lista", it["ref"]), f"VALORLISTA('{self.table}';'{it['ref']}';'{it['refcol']}')", "c")
         col = self.column(name)
         return self.var(("campo", col), f"VALORCAMPO('{self.table}';'{col}')", "c")
+
+    def option(self, name: str, value):
+        """Em grupo de opções o SE guarda o número da opção; aceita o texto da opção e converte."""
+        it = _find(self.items, name)
+        opts = {i["label"]: i["value"] for i in _group(self.items, it) if i["type"] == seform.RADIO}
+        return opts.get(value, value) if opts else value
 
     def value(self, v) -> str:
         if isinstance(v, dict):
@@ -107,15 +137,16 @@ class _Formula:
             return "(" + " OU ".join(f"{v} = {_lit(s)}" for s in steps) + ")"
         if "field" not in c:
             raise ValueError(f"condição sem 'field', 'step', 'all' ou 'any': {c}")
-        v = self.read(c["field"])
+        v, f = self.read(c["field"]), c["field"]
+        lit = lambda x: _lit(self.option(f, x))
         if "equals" in c:
-            return f"{v} = {_lit(c['equals'])}"
+            return f"{v} = {lit(c['equals'])}"
         if "not_equals" in c:
-            return f"{v} <> {_lit(c['not_equals'])}"
+            return f"{v} <> {lit(c['not_equals'])}"
         if "in" in c:
-            return "(" + " OU ".join(f"{v} = {_lit(x)}" for x in c["in"]) + ")"
+            return "(" + " OU ".join(f"{v} = {lit(x)}" for x in c["in"]) + ")"
         if "not_in" in c:
-            return "(" + " E ".join(f"{v} <> {_lit(x)}" for x in c["not_in"]) + ")"
+            return "(" + " E ".join(f"{v} <> {lit(x)}" for x in c["not_in"]) + ")"
         if "empty" in c:
             return f"({v} = NULO OU {v} = '')" if c["empty"] else f"({v} <> NULO E {v} <> '')"
         if "checked" in c:
@@ -131,10 +162,11 @@ class _Formula:
         for op in FIELD_OPS:
             for name in ([a[op]] if isinstance(a.get(op), str) else a.get(op) or []):
                 it = _find(self.items, name)
-                if it["column"]:
-                    cols[op].append(it["column"])
-                    if op == "hide" and it["column"] not in cols["require"]:  # campo oculto e obrigatório trava a etapa
-                        cols["optional"].append(it["column"])
+                if it["column"] or it["ref"]:
+                    col = it["column"] or it["ref"]
+                    cols[op].append(col)
+                    if op == "hide" and col not in cols["require"]:  # campo oculto e obrigatório trava a etapa
+                        cols["optional"].append(col)
                 elif it["id"] and it["type"] == seform.PANEL:
                     groups.setdefault(it["id"], set()).update({GROUP_OPS[op], *((GROUP_OPS["optional"],) if op == "hide" else ())})
                     if op in GRAPHIC_OPS:
@@ -145,7 +177,10 @@ class _Formula:
                     raise ValueError(f"'{name}' não aceita '{op}' (seções e botões precisam de identificador)")
         fill_cols, fill_vals = [], []
         for name, v in (a.get("fill") or {}).items():
+            if _find(self.items, name)["ref"]:
+                raise ValueError(f"'{name}' é uma lista: o valor vem da tabela-lista e não é preenchido por regra")
             fill_cols.append(self.column(name))
+            v = self.option(name, v) if isinstance(v, str) else v
             fill_vals.append(self.value(v))
         if any(cols.values()) or fill_cols:
             args = [f"'{','.join(dict.fromkeys(cols[op]))}'" for op in FIELD_OPS] + ["''", f"'{','.join(fill_cols)}'"]
@@ -184,9 +219,10 @@ class _Formula:
 
 
 def build_rules(doc: dict, rules: list[dict]) -> list[dict]:
-    """Regras declarativas -> uma fórmula por evento/campo: [{"event", "field", "source"}]."""
+    """Regras declarativas -> uma fórmula por evento/item: [{"event", "field", "item", "source"}].
+    "alterar" num grupo de opções vira a mesma fórmula no clique de cada opção."""
     table, items = _items(doc)
-    groups: dict[tuple, _Formula] = {}
+    groups: dict[tuple, tuple[_Formula, list[dict]]] = {}
     for r in rules:
         event = r.get("on")
         if event not in EVENTS:
@@ -194,11 +230,13 @@ def build_rules(doc: dict, rules: list[dict]) -> list[dict]:
         field = r.get("field") if event in ("alterar", "clique") else None
         if event in ("alterar", "clique") and not field:
             raise ValueError(f"o evento '{event}' precisa de 'field': {r}")
-        key = (event, _find(items, field)["oid"] if field else None)
-        groups.setdefault(key, _Formula(table, items))
-        groups[key].field = field
-        groups[key].add(r)
-    return [{"event": e, "field": f.field, "source": f.text()} for (e, _), f in groups.items()]
+        targets = _group(items, _find(items, field)) if field else [None]
+        key = (event, targets[0]["column"] or targets[0]["oid"] if field else None)
+        f, _ = groups.setdefault(key, (_Formula(table, items), targets))
+        f.field = field
+        f.add(r)
+    return [{"event": e, "field": f.field, "item": t and t["oid"], "source": f.text()}
+            for (e, _), (f, targets) in groups.items() for t in targets]
 
 
 def decode(text: str, doc: dict | None = None) -> str:
@@ -216,8 +254,24 @@ def decode(text: str, doc: dict | None = None) -> str:
             e = F["entityList"].get(oid)
             if e:
                 marks[mark] = e["idname"]
+        for oid, mark in (ex.get("markReferenceList") or {}).items():  # relacionamento de lista
+            ref = (ex.get("refList") or {}).get(oid) or {}
+            if ref.get("idreference"):
+                marks[mark] = ref["idreference"]
+        for kind, names in (("markStructList", "structList"), ("markDatasetList", "datasetList")):
+            for oid, mark in (ex.get(kind) or {}).items():  # item da tela (opção, botão) e fonte de dados
+                ref = (ex.get(names) or {}).get(oid) or {}
+                if ref.get("idstruct") or ref.get("idname"):
+                    marks[mark] = ref.get("idstruct") or ref["idname"]
         if marks:
             text = re.sub(r"[0-9a-f]{32}_\d+", lambda m: marks.get(m.group(0), m.group(0)), text)
+    # o SE grava opções como número; volta para os nomes que o compilador aceita (texto copiável)
+    ops = {str(i): n for i, n in enumerate(GROUP_OPS.values(), 1)}
+    text = re.sub(r"(ACAOGRUPO|ACAOITEMGRAFICO)\(('[^']*');'([\d,]+)'",
+                  lambda m: f"{m.group(1)}({m.group(2)};'{','.join(ops.get(x, x) for x in m.group(3).split(','))}'", text)
+    for fn, names in OPTION_NAMES.items():
+        text = re.sub(rf"\b{fn}\((\d)\)", lambda m, n=names: f"{fn}('{n[int(m.group(1)) - 1]}')"
+                      if 0 < int(m.group(1)) <= len(n) else m.group(0), text)
     return text.replace("\r\n", "\n").strip()
 
 
@@ -238,13 +292,17 @@ def existing_rules(doc: dict) -> list[dict]:
     return out
 
 
-async def save_rule(s: Session, form_doc: dict, event: str, source: str, field: str | None = None) -> dict:
-    """Cria ou substitui a fórmula do evento (carregar | salvar | alterar <campo> | clique <botão>)."""
+async def save_rule(s: Session, form_doc: dict, event: str, source: str, field: str | None = None,
+                    item_oid: str | None = None) -> dict:
+    """Cria ou substitui a fórmula do evento (carregar | salvar | alterar <campo> | clique <botão>).
+    item_oid escolhe o item exato (ex.: uma opção de um grupo); senão o item é achado por field."""
     if event not in EVENTS:
         raise ValueError(f"evento deve ser um de {sorted(EVENTS)}")
-    if event in ("alterar", "clique") and not field:
+    if event in ("alterar", "clique") and not (field or item_oid):
         raise ValueError(f"o evento '{event}' precisa do campo")
-    item = _find(_items(form_doc)[1], field) if event in ("alterar", "clique") else None
+    items = _items(form_doc)[1]
+    item = (next(i for i in items if i["oid"] == item_oid) if item_oid else _find(items, field)) \
+        if event in ("alterar", "clique") else None
     code = CHANGE_EVENT.get(item["type"], 2) if event == "alterar" else EVENTS[event]
     item = item and item["oid"]
     refs = seform.form_refs(form_doc)

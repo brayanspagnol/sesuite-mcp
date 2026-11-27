@@ -33,7 +33,7 @@ SE Suite, inicia o workflow e documenta tudo.
 - **Formulários**: gera tabela, campos e layout automático em seções de duas colunas, e importa sem
   passar pelo assistente da tela.
 - **Processos**: etapas com vários botões (avançar, devolver, cancelar), retornos, decisões automáticas
-  pelo valor dos campos e fins "Finalizado" ou "Cancelado".
+  pelo valor dos campos, raias por equipe e fins "Finalizado" ou "Cancelado".
 - **Publicação**: importa e libera a revisão do processo, deixando pronto para uso.
 - **Regras de formulário**: descreva o comportamento em JSON (mostrar/ocultar seções, exigir, bloquear,
   preencher com usuário ou etapa, comportamento por etapa) e o MCP gera a fórmula do SE, validada e gravada
@@ -113,12 +113,12 @@ claude mcp add sesuite \
 | Ferramenta | O que faz | Login |
 |---|---|:---:|
 | `se_login` | Abre o navegador e espera você entrar | — |
-| `se_build_form` | Gera um formulário com layout automático (texto, texto longo, data, caixa de seleção, botão) | |
+| `se_build_form` | Gera um formulário com layout automático (texto, texto longo, data, caixa de seleção, opções, botão) | |
 | `se_import_form` | Importa o formulário e salva o export já criado no SE | ✅ |
 | `se_form_rules` | Cria as regras do formulário a partir de uma descrição declarativa | ✅ |
 | `se_form_rule` | Grava uma fórmula escrita à mão (ao carregar, salvar, alterar campo, clique) | ✅ |
 | `se_export_process` | Exporta um processo pelo identificador | ✅ |
-| `se_build_process` | Gera um processo com etapas, botões, retornos, decisões automáticas e fins Finalizado/Cancelado | |
+| `se_build_process` | Gera um processo com etapas, botões, retornos, decisões automáticas, raias por equipe e fins Finalizado/Cancelado | |
 | `se_import_process` | Importa um processo (valida antes de enviar) | ✅ |
 | `se_release_process` | Libera a revisão do processo | ✅ |
 | `se_start_workflow` | Inicia uma instância de workflow | ✅ |
@@ -184,7 +184,8 @@ atualização do SE Suite pode mudar alguma delas; por isso cada resposta inespe
 - [x] Documentação em Markdown
 - [x] Regras de formulário declarativas: seções, obrigatoriedade, preenchimento, comportamento por etapa, botões
 - [x] Decisões automáticas (gateway com condição em campo)
-- [ ] Raias por equipe (implementado, falta validar em execução)
+- [x] Raias e executores por equipe
+- [ ] Listas ligadas a outra tabela em formulários gerados (hoje: grupo de opções)
 - [ ] Formulários responsivos
 - [ ] Atividades de sistema e subprocessos
 

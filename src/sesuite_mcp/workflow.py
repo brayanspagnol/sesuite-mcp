@@ -87,9 +87,8 @@ class _Inputs(HTMLParser):
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
         if tag == "input" and a.get("name"):
-            if a.get("type") in ("checkbox", "radio") and "checked" not in a:
-                return
-            self.fields.append({"name": a["name"], "value": a.get("value", ""), "label": a.get("label")})
+            self.fields.append({"name": a["name"], "value": a.get("value", ""), "label": a.get("label"),
+                                "type": a.get("type"), "checked": "checked" in a})
         elif tag == "textarea" and a.get("name"):
             self._text = {"name": a["name"], "value": "", "label": a.get("label")}
             self.fields.append(self._text)
@@ -104,6 +103,10 @@ class _Inputs(HTMLParser):
             v = self._text["value"]
             self._text["value"] = v[2:] if v.startswith("\r\n") else v[1:] if v.startswith("\n") else v
             self._text = None
+
+
+def _truthy(v) -> bool:
+    return v is True or str(v).strip().lower() in ("1", "true", "sim", "s", "on", "x", "yes")
 
 
 def _inputs(fragment: str) -> list[dict]:
@@ -121,13 +124,25 @@ async def _save_forms(s: Session, pre: str, task_html: str, values: dict) -> lis
         m = re.search(r"form_application_action\.php\?[^\"' ]+", page)
         if not m:
             raise SEError("não achei a ação de salvar do formulário da etapa")
-        fields = [f for f in _inputs(page) if re.fullmatch(r"field_[0-9a-f]{32}", f["name"])]
+        inputs = _inputs(page)
+        fields = [f for f in inputs if re.fullmatch(r"(field|radiogroup)_[0-9a-f]{32}", f["name"])]
         body = {}
         for f in fields:
             label = (f["label"] or "").strip()
-            body[f["name"]] = str(pending.pop(label)) if label in pending else html.unescape(f["value"])
+            if f.get("type") == "checkbox":  # o SE lê o estado do campo oculto <nome>_state (1/0)
+                on = _truthy(pending.pop(label)) if label in pending else f["checked"]
+                body[f["name"] + "_state"] = "1" if on else "0"
+                if on:
+                    body[f["name"]] = "on"
+            elif f.get("type") == "radio":  # grupo: cada opção tem o próprio rótulo; vale a marcada
+                on = _truthy(pending.pop(label)) if label in pending else f["checked"] and f["name"] not in body
+                if on:
+                    body[f["name"]] = f["value"]
+            else:
+                body[f["name"]] = str(pending.pop(label)) if label in pending else html.unescape(f["value"])
+        listed = next((f["value"] for f in inputs if f["name"] == "item_list"), None)
         body.update(dataset_list="", reference_combobox_list="", reference_zoom_list="", item_file_list="",
-                    item_list=",".join(f["name"][6:] for f in fields))
+                    item_list=listed if listed is not None else ",".join(f["name"].split("_", 1)[1] for f in fields))
         url = f"{pre}form/efms_exec_html/{html.unescape(m.group(0))}&type=2&nrform=form_{oidrev}"
         r = await s.request("POST", url, form=body)
         if r["status"] != 200:
