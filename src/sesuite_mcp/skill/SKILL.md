@@ -103,7 +103,27 @@ Confira com `se_preview_process` antes de importar.
    (cria uma nova revisão) e libere. Não crie um artefato novo a cada tentativa.
 5. Deixe claro no título das instâncias e nos nomes que são testes ("pode excluir").
 
-## 6. Documentar e entregar
+## 6. Alterar o que já existe (revisões)
+
+Formulário ou processo homologado só muda numa **revisão nova**; a versão vigente continua valendo até a nova ser
+liberada. Confirme com o usuário antes de abrir revisão de algo que não seja de teste.
+
+1. `se_open_revision(kind="form", identifier, save_to)` abre a revisão (ou reaproveita a que já está em edição) e
+   salva o export dela. `se_export_form` exporta sem abrir revisão (para ler ou documentar).
+2. Mudanças na revisão:
+   - **regras**: `se_form_rules` com o arquivo da revisão (mande o conjunto completo de regras);
+   - **posição e tamanho**: `se_update_form_layout`;
+   - **incluir, tirar ou mudar campos** (rótulo, tipo, obrigatório): gere o formulário de novo com
+     `se_build_form` (mesmos identificadores de coluna) e `se_import_form(into_form=identificador)`. A tabela é a
+     mesma: colunas de mesmo identificador continuam com os dados, as novas são criadas. Os itens e as regras da
+     revisão são substituídos, então regrave as regras depois.
+3. `se_release_form` libera. Os processos que usam o formulário passam a abrir a revisão nova sem mexer neles.
+
+Processo: para mudar pelo MCP, gere de novo com `se_build_process` e importe com `se_import_process` (o import
+já cria a revisão) e libere com `se_release_process`. `se_open_revision(kind="process")` abre a revisão para
+alguém editar na modelagem do SE; com ela aberta o import é recusado até liberar.
+
+## 7. Documentar e entregar
 
 `se_document_form` e `se_document_process` geram a documentação (campos, seções, regras legíveis, etapas,
 condições das decisões, executores). Entregue ao usuário com o que foi testado e o que ficou pendente.
@@ -115,4 +135,5 @@ condições das decisões, executores). Entregue ao usuário com o que foi testa
   à mão (`se_form_rule`).
 - Data desenha os ícones fora da caixa; hora tem largura própria; rótulos soltos usam a fonte do item.
 - Reimportar um processo com revisão em andamento falha: libere a revisão antes.
+- Regras, layout e import em formulário só valem numa revisão em edição: homologado pede `se_open_revision`.
 - Referências: `docs/REGRAS.md` (linguagem de regras) e `docs/DESIGN.md` (medidas e exemplo completo).

@@ -6,8 +6,9 @@ from pathlib import Path
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from . import api, designer, docs, form_builder, preview, process_builder, workflow
+from . import api, designer, docs, form_builder, preview, process_builder, revision, workflow
 from . import rules as formrules
+from .api import SEError
 from .browser import Session
 from .formats import procx, seform
 
@@ -18,8 +19,10 @@ mcp = MCPServer("sesuite", instructions=(
     "leia o guia (prompt planejar_processo ou recurso sesuite://guia). Ordem: se_login, se_build_form, "
     "se_preview_form, se_import_form, se_form_rules, se_build_process, se_import_process, se_release_process, "
     "testes com se_start_workflow e se_execute_step. Use um único formulário e um único processo de teste e "
-    "atualize no lugar (se_update_form_layout; reimportar o processo cria nova revisão). Confirme com o usuário "
-    "antes de criar tarefas para equipes reais."))
+    "atualize no lugar (se_update_form_layout; reimportar o processo cria nova revisão). Para alterar um "
+    "formulário existente: se_open_revision(kind='form'), mudanças (se_form_rules, se_update_form_layout ou "
+    "se_import_form com into_form) e se_release_form. Confirme com o usuário antes de criar tarefas para equipes "
+    "reais e antes de abrir revisão de formulário ou processo que não seja de teste."))
 _session: Session | None = None
 
 
@@ -193,7 +196,8 @@ async def se_update_form_layout(form_seform: str, new_layout_seform: str) -> dic
 
     form_seform: o export do formulário existente (salvo por se_import_form). new_layout_seform: o mesmo formulário
     gerado de novo por se_build_form, com os mesmos identificadores de campos e seções. Posição, tamanho e fonte
-    são gravados pelo designer do próprio SE; o formulário precisa estar em revisão. Itens novos não são criados.
+    são gravados pelo designer do próprio SE; o formulário precisa estar em revisão (se_open_revision). Itens
+    novos não são criados: para incluir ou tirar campos use se_import_form(into_form=...).
     """
     refs = seform.form_refs(seform.loads(_read(form_seform)))
     r = await designer.update_layout(session(), refs["revisionformoid"], seform.loads(_read(new_layout_seform)))
@@ -203,21 +207,79 @@ async def se_update_form_layout(form_seform: str, new_layout_seform: str) -> dic
 
 
 @tool
-async def se_import_form(path: str, save_imported_to: str) -> dict:
-    """Importa um .seform como formulário novo e salva o export do formulário já criado no SE
-    (use esse arquivo em se_build_process, se_form_rules e se_document_form)."""
+async def se_import_form(path: str, save_imported_to: str, into_form: str | None = None) -> dict:
+    """Importa um .seform e salva o export do formulário já gravado no SE (use esse arquivo em
+    se_build_process, se_form_rules e se_document_form).
+
+    Sem into_form: cria um formulário novo. into_form="<identificador>": substitui os itens da revisão EM EDIÇÃO
+    desse formulário (abra antes com se_open_revision) pelos do arquivo — é assim que se incluem, tiram ou mudam
+    campos de um formulário existente. A tabela continua a mesma: colunas de mesmo identificador são
+    reaproveitadas (os dados ficam) e as novas são criadas. As regras da revisão são substituídas pelas do arquivo:
+    gere de novo com se_build_form (mesmos identificadores) e regrave as regras com se_form_rules, ou edite o
+    export da própria revisão, que já traz as regras.
+    """
     s = session()
-    r = await api.import_form(s, seform.loads(_read(path)))
+    into = None
+    if into_form:
+        form = await revision.find_form(s, into_form)
+        if not form["editing"]:
+            raise SEError(f"o formulário {into_form} não tem revisão em edição: abra com se_open_revision")
+        into = {"oidrevisionform": form["oidrevisionform"], "oidentity": form["oidentity"]}
+    r = await api.import_form(s, seform.loads(_read(path)), into)
     data = await api.export_form(s, r["oidrevisionform"], r["oidentity"])
     Path(save_imported_to).expanduser().write_bytes(data)
     return {**r, "saved": save_imported_to}
 
 
 @tool
+async def se_export_form(identifier: str, save_to: str) -> dict:
+    """Exporta um formulário existente (pelo identificador) para .seform: a revisão em edição, se houver, senão
+    a vigente. Use o arquivo em se_form_rules, se_update_form_layout, se_document_form e se_build_process."""
+    s = session()
+    form = await revision.find_form(s, identifier)
+    Path(save_to).expanduser().write_bytes(await api.export_form(s, form["oidrevisionform"], form["oidentity"]))
+    return {k: form[k] for k in ("idform", "nmform", "status", "editing", "cdrevision")} | {"saved": save_to}
+
+
+@tool
+async def se_open_revision(kind: str, identifier: str, save_to: str | None = None) -> dict:
+    """Abre uma revisão nova de um formulário ou processo homologado (o botão "Revisar" do SE); se já houver uma
+    em edição, usa a mesma. A versão vigente continua valendo até a nova ser liberada.
+
+    kind: "form" ou "process". Formulário: informe save_to para receber o export da revisão em edição, e mude com
+    se_form_rules, se_update_form_layout ou se_import_form(into_form=...); depois libere com se_release_form.
+    Processo: a revisão aberta serve para editar na modelagem do SE; para mudar pelo MCP, gere de novo com
+    se_build_process e importe (o import já cria a revisão; com uma revisão aberta ele é recusado).
+    Libere com se_release_process.
+    """
+    s = session()
+    if kind == "process":
+        return await revision.open_process_revision(s, identifier)
+    if kind != "form":
+        raise ValueError('kind deve ser "form" ou "process"')
+    form = await revision.open_form_revision(s, identifier)
+    out = {k: form[k] for k in ("idform", "nmform", "cdrevision", "opened")}
+    if save_to:
+        Path(save_to).expanduser().write_bytes(await api.export_form(s, form["oidrevisionform"], form["oidentity"]))
+        out["saved"] = save_to
+    return out
+
+
+@tool
+async def se_release_form(identifier: str) -> dict:
+    """Libera a revisão em edição do formulário (o mesmo que "Aceitar revisão" > Confirmar). Os processos que
+    usam o formulário passam a abrir a revisão nova nas próximas etapas."""
+    form = await revision.release_form(session(), identifier)
+    return {k: form[k] for k in ("idform", "nmform", "status", "cdrevision")}
+
+
+@tool
 async def se_form_rules(form_seform: str, rules: list[dict], dry_run: bool = False) -> list[dict]:
     """Cria as regras do formulário a partir de uma descrição declarativa (sem escrever fórmula).
 
-    form_seform: o arquivo salvo por se_import_form. Cada regra:
+    form_seform: o arquivo salvo por se_import_form, se_export_form ou se_open_revision; o formulário precisa
+    estar em edição (homologado: abra uma revisão com se_open_revision e libere depois com se_release_form).
+    Cada regra:
     {"on": "carregar|alterar|clique|salvar", "field": "<campo ou botão, para alterar/clique>",
      "when": <condição, opcional>, "then": <ações>, "else": <ações, opcional>}
     Condição: {"field": "Prioridade", "equals": "Alta"} | "not_equals" | "in": [...] | "not_in": [...] |

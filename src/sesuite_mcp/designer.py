@@ -46,7 +46,7 @@ async def update_layout(s: Session, oidrevisionform: str, new_doc: dict) -> dict
         # o conector de gravação do designer carrega depois dos itens
         await center.wait_for_function("() => typeof PMConnector !== 'undefined' && !!PMConnector", timeout=30000)
         if await center.evaluate("() => typeof CAFE_VIEW_MODE !== 'undefined' && !!CAFE_VIEW_MODE"):
-            raise SEError("o formulário está só para visualização no designer: ele precisa estar em revisão")
+            raise SEError("o formulário está só para visualização no designer: abra uma revisão com se_open_revision")
         result = await center.evaluate("""target => {
             const key = it => it.idstruct ? 'id:' + it.idstruct : it.fgtype + ':' + String(it.nmlabel || '').trim();
             const done = [], missing = [];

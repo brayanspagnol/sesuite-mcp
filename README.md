@@ -41,6 +41,9 @@ SE Suite, inicia o workflow e documenta tudo.
   `sesuite://regras` e `sesuite://design`, que levam o agente do pedido ao processo testado. No Claude Code o
   mesmo guia funciona como skill (veja abaixo).
 - **Publicação**: importa e libera a revisão do processo, deixando pronto para uso.
+- **Revisões**: abre uma revisão nova de formulário ou processo já homologado, muda campos (inclui, tira,
+  renomeia, sem perder os dados da tabela), layout e regras na revisão e libera; os processos passam a usar
+  a revisão nova do formulário sozinhos.
 - **Regras de formulário**: descreva o comportamento em JSON (mostrar/ocultar seções, exigir, bloquear,
   preencher com usuário ou etapa, comportamento por etapa) e o MCP gera a fórmula do SE, validada e gravada
   pelo compilador do próprio SE. Veja [docs/REGRAS.md](docs/REGRAS.md).
@@ -133,7 +136,10 @@ Em outros clientes MCP, use o prompt `planejar_processo` ou o recurso `sesuite:/
 | `se_preview_form` | Desenha o layout de um `.seform` em HTML, sem acessar o SE | |
 | `se_preview_process` | Desenha um `.procx` (raias, etapas, decisões, links, fluxos) em HTML, sem acessar o SE | |
 | `se_update_form_layout` | Aplica um layout novo ao mesmo formulário, pelo designer do SE | ✅ |
-| `se_import_form` | Importa o formulário e salva o export já criado no SE | ✅ |
+| `se_import_form` | Importa o formulário (novo, ou na revisão em edição de um existente) e salva o export | ✅ |
+| `se_export_form` | Exporta um formulário existente pelo identificador | ✅ |
+| `se_open_revision` | Abre uma revisão nova de formulário ou processo homologado | ✅ |
+| `se_release_form` | Libera a revisão do formulário | ✅ |
 | `se_form_rules` | Cria as regras do formulário a partir de uma descrição declarativa | ✅ |
 | `se_form_rule` | Grava uma fórmula escrita à mão (ao carregar, salvar, alterar campo, clique) | ✅ |
 | `se_export_process` | Exporta um processo pelo identificador | ✅ |
@@ -216,6 +222,7 @@ atualização do SE Suite pode mudar alguma delas; por isso cada resposta inespe
 - [x] Design no padrão dos formulários grandes, prévia em HTML e atualização do layout no lugar
 - [x] Executor definido no formulário (pela matrícula), com equipe ou iniciador como reserva
 - [x] Guia do agente (skill, prompt e recursos MCP)
+- [x] Revisões: abrir, alterar campos, layout e regras de formulário existente, e liberar
 - [ ] Executor "gestor do iniciador" validado em execução
 - [ ] Prazos e notificações por etapa
 - [ ] Listas ligadas a outra tabela em formulários gerados (hoje: grupo de opções)

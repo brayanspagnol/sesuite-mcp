@@ -8,6 +8,7 @@ import base64
 import json
 
 from .browser import NotLoggedIn, Session
+from .formats import seform
 
 READ = "/softexpert/rest-read"
 IN_PROGRESS = {"CREATING", "IMPORTING", "EXPORTING"}
@@ -104,19 +105,36 @@ _IMPORT_WEBSERVICE = {"webserviceConfig": [], "itemWithWebservice": [], "struct"
                       "webserviceError": {"message": None, "requestParam": [], "responseParam": []}}
 
 
-async def import_form(s: Session, doc: dict) -> dict:
-    """Importa um formulário novo (o mesmo que o assistente FO005 > Importar faz no último passo).
+async def import_form(s: Session, doc: dict, into: dict | None = None) -> dict:
+    """Importa um formulário (o mesmo que o assistente FO005 > Importar faz no último passo).
 
-    Tabela e campos são sempre criados; a categoria da tabela precisa existir no ambiente (por isso o
-    formulário-modelo deve ser exportado do próprio ambiente).
+    Sem into: cria um formulário novo, com tabela e campos novos; a categoria da tabela precisa existir no ambiente
+    (por isso o formulário-modelo deve ser exportado do próprio ambiente).
+    into = {"oidrevisionform", "oidentity"} de uma revisão EM EDIÇÃO de um formulário existente ("Utilizar formulário
+    existente" no assistente): os itens da revisão são apagados e substituídos pelos do doc; a tabela continua a
+    mesma, as colunas de mesmo identificador são reaproveitadas (os dados ficam) e as novas são criadas.
     """
     F = json.loads(json.dumps(doc["form"]))
     rev = next(iter(F["formData"].values()))
-    for oid, e in F["entityList"].items():
-        e.update(newoidentity="", newentityname=f"{e['idname']} - {e['nmdisplayname']}")
-    F.update(categoryListTo={k: k for k in F["categoryList"]}, entityListTo={k: "" for k in F["entityList"]},
-             attListTo={k: "" for k in F["AttListData"]}, importWebservice=_IMPORT_WEBSERVICE,
-             newFormData={"operation": "new", "oidrevisionform": "", "idform": rev["idform"], "nmform": rev["nmform"]})
+    if into:
+        if len(F["entityList"]) != 1:
+            raise SEError("import em formulário existente: só formulários de uma tabela (sem grades/listas ligadas)")
+        current = seform.loads(await export_form(s, into["oidrevisionform"], into["oidentity"]))["form"]
+        columns = {a["idname"]: k for k, a in current["AttListData"].items()}
+        await _clear_form(s, into["oidrevisionform"])
+        for e in F["entityList"].values():
+            e.update(newoidentity=into["oidentity"], newentityname=e["idname"])
+        entity_to = {k: into["oidentity"] for k in F["entityList"]}
+        att_to = {k: columns.get(a["idname"], "") for k, a in F["AttListData"].items()}
+        target = {"operation": "exist", "oidrevisionform": into["oidrevisionform"]}
+    else:
+        for e in F["entityList"].values():
+            e.update(newoidentity="", newentityname=f"{e['idname']} - {e['nmdisplayname']}")
+        entity_to = {k: "" for k in F["entityList"]}
+        att_to = {k: "" for k in F["AttListData"]}
+        target = {"operation": "new", "oidrevisionform": ""}
+    F.update(categoryListTo={k: k for k in F["categoryList"]}, entityListTo=entity_to, attListTo=att_to,
+             importWebservice=_IMPORT_WEBSERVICE, newFormData={**target, "idform": rev["idform"], "nmform": rev["nmform"]})
     F["exportWebservice"]["di"] = []
     payload = base64.b64encode(json.dumps({"form": F}, ensure_ascii=False).encode()).decode()
     r = await s.request("POST", "/se/form/efms_import_wizard/import_form_action_save.php",
@@ -124,7 +142,19 @@ async def import_form(s: Session, doc: dict) -> dict:
     body = _json(r, "import de formulário")
     if not body or body.get("status") != "SUCCESS":
         raise SEError(f"import de formulário recusado: {r['body'][:300]}")
-    return {"form": rev["idform"], "oidrevisionform": body["oidRevisionForm"], "oidentity": body["oidEntity"]}
+    return {"form": rev["idform"], "oidrevisionform": body.get("oidRevisionForm") or into["oidrevisionform"],
+            "oidentity": body.get("oidEntity") or into["oidentity"]}
+
+
+async def _clear_form(s: Session, oidrevisionform: str) -> None:
+    """Esvazia a revisão antes do import em formulário existente (o assistente exige e faz o mesmo)."""
+    rpc = "/se/form/common/export_form_rpc.php"
+    r = await s.request("POST", rpc, form={"type": "checkFormIsEmpty", "oidrevisionform": oidrevisionform})
+    if r["body"].strip() == "1":
+        return
+    r = await s.request("POST", rpc, form={"type": "deleteDatasForm", "oidrevisionform": oidrevisionform})
+    if r["body"].strip() != "1":
+        raise SEError(f"o SE não esvaziou a revisão do formulário: {r['body'][:200]}")
 
 
 async def export_form(s: Session, oidrevisionform: str, oidentity: str) -> bytes:

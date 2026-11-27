@@ -1,0 +1,158 @@
+"""Revisões de formulários e processos: localizar, abrir uma revisão nova e liberar.
+
+Usa o controle de revisão genérico do SE (o mesmo dos botões "Revisar" e "Aceitar revisão" das telas de dados
+do formulário e do processo). Um formulário ou processo homologado só muda numa revisão nova; a versão vigente
+continua valendo até a nova ser liberada.
+"""
+import asyncio
+import html
+import json
+import re
+from datetime import datetime
+
+from .api import SEError
+from .browser import Session
+from .workflow import legacy_prefix, process_info
+
+_FORM_LIST = ("generic/gn_defaultframe/2.0/defaultframe_list.php?1=1&executionortrack=false&classname=form_frame"
+              "&cdprod=49&cdmenu=103267&oid=menu,103267,49,-1,-1")
+_ROW = re.compile(r'<tr[^>]*\bvalue="([^"]*)"[^>]*>(.*?)</tr>', re.S)
+_CELL = re.compile(r"<td[^>]*>(.*?)</td>", re.S)
+
+
+def _text(cell: str) -> str:
+    return html.unescape(re.sub(r"<[^>]+>|&nbsp", " ", cell)).strip()
+
+
+async def _form_row(s: Session, idform: str) -> dict:
+    r = await s.request("POST", f"{await legacy_prefix(s)}{_FORM_LIST}",
+                        form={"cdview": "-1", "showChild": "", "cdTypeEntity": "", "elms_filters": "",
+                              "elms_allfilters": "{}", "bc_quick_filter": idform})
+    if r["status"] != 200:
+        raise SEError(f"listagem de formulários: HTTP {r['status']}")
+    for value, row in _ROW.findall(r["body"]):
+        cells = _CELL.findall(row)
+        if len(cells) < 8 or _text(cells[5]).upper() != idform.upper():
+            continue
+        oidrev, oidentity, oidform, cdrev = value.split(";")[:4]
+        status = re.search(r'title="([^"]+)"', cells[2])
+        return {"idform": _text(cells[5]), "nmform": _text(cells[6]), "status": status.group(1) if status else "",
+                "oidrevisionform": oidrev, "oidentity": oidentity, "oidform": oidform, "cdrevision": int(cdrev)}
+    raise SEError(f"formulário {idform} não encontrado (ou sem permissão)")
+
+
+async def find_form(s: Session, idform: str) -> dict:
+    """Formulário pelo identificador. oidrevisionform é a revisão em edição, se houver; senão a vigente.
+
+    A listagem (FO005) mostra a revisão vigente; a revisão aberta vem do controle de revisão da tela de dados.
+    """
+    form = await _form_row(s, idform)
+    info = _rev_info(await _form_page(s, form["oidrevisionform"]))
+    editing = bool(info and "approv" in info)
+    if editing:
+        form.update(oidrevisionform=info["objectCode"], cdrevision=int(info["cdrevision"]))
+    return {**form, "editing": editing, "_rev": info}
+
+
+def _rev_info(page: str) -> dict | None:
+    """revInfo do botão de revisão da tela: com 'approv' é revisão aberta; com 'specificActionsClassPath', revisar."""
+    for m in re.finditer(r"var revInfo\s*=\s*(\{.*?\});", page, re.S):
+        body = re.sub(r"(\w+)\s*:", r'"\1":', m.group(1).replace("'", '"'))
+        try:
+            return json.loads(re.sub(r",\s*}", "}", body))
+        except ValueError:
+            continue
+    return None
+
+
+async def _new_revision(s: Session, info: dict) -> dict:
+    r = await s.request("POST", f"{await legacy_prefix(s)}exp/generic/revision/revision.php",
+                        form={"caption": "310383", "cdrevision": str(info["cdrevision"]), "objectCode": str(info["objectCode"]),
+                              "specificActionsClass": info["specificActionsClassPath"], "cdProd": str(info["cdProd"]),
+                              "cdisosystem": str(info["cdProd"]), "createNewRevision": "true",
+                              "countersign_verification": "", "countersign_reason": ""})
+    try:
+        body = json.loads(r["body"])
+    except ValueError:
+        body = None
+    if r["status"] != 200 or not body:
+        raise SEError(f"o SE não abriu a revisão: HTTP {r['status']} {r['body'][:300]}")
+    return body.get("response", {}).get("customParam") or {}
+
+
+async def _form_page(s: Session, oidrevisionform: str) -> str:
+    r = await s.request("GET", f"{await legacy_prefix(s)}form/efms_form_ribbon/form_main_frame.php?action=2"
+                               f"&oidrevisionform={oidrevisionform}&fgresponsiveform=0&cdprod=49")
+    return r["body"]
+
+
+async def open_form_revision(s: Session, idform: str) -> dict:
+    """Abre uma revisão nova do formulário homologado (ou devolve a que já está em edição)."""
+    form = await find_form(s, idform)
+    if form["editing"]:
+        return {**form, "opened": False}
+    if not form["_rev"]:
+        raise SEError(f"a tela do formulário {idform} não trouxe o controle de revisão (sem permissão?)")
+    await _new_revision(s, form["_rev"])
+    new = await find_form(s, idform)
+    if not new["editing"]:
+        raise SEError("o SE respondeu, mas a revisão nova não apareceu")
+    return {**new, "opened": True}
+
+
+async def release_form(s: Session, idform: str) -> dict:
+    """Libera a revisão aberta do formulário (o mesmo que 'Aceitar revisão' > Confirmar na tela)."""
+    form = await find_form(s, idform)
+    if not form["editing"]:
+        raise SEError(f"o formulário {idform} não tem revisão em edição para liberar")
+    page = await s._ctx.new_page()
+    page.on("dialog", lambda d: asyncio.ensure_future(d.accept()))
+    try:
+        await page.goto(f"{s.base_url}{await legacy_prefix(s)}form/efms_form_ribbon/form_main_frame.php?action=2"
+                        f"&oidrevisionform={form['oidrevisionform']}&fgresponsiveform=0&cdprod=49",
+                        wait_until="domcontentloaded")
+        info = _rev_info(await page.content())
+        if not info or "approv" not in info:
+            raise SEError(f"o formulário {idform} não tem revisão aberta para liberar")
+        await page.wait_for_function("() => { try { return typeof saveAndExecuteRevision === 'function' &&"
+                                     " typeof content_geral.frame_dataOverall.checkReqFields === 'function' &&"
+                                     " typeof document.querySelector('#revisionFrame').contentWindow.tk109186 === 'string'"
+                                     " } catch (e) { return false } }",
+                                     timeout=30000)
+        await page.wait_for_load_state("load")
+        data = {"approuve": "1", "cdrevision": info["cdrevision"], "cdmemberindex": -1,
+                "specificactionsid": info["specificActionsClass"], "cdchecklist": None,
+                "cdfield": info["objectCode"], "isApproved": True, "time": datetime.now().strftime("%H:%M:%S")}
+        await page.evaluate("d => saveAndExecuteRevision(d)", data)  # o que o botão faz depois da confirmação
+        for _ in range(60):
+            await asyncio.sleep(1)
+            now = await find_form(s, idform)
+            if not now["editing"]:
+                return now
+        raise SEError("a liberação não terminou em 60 s; confira o formulário na tela")
+    finally:
+        try:
+            cdp = await s._ctx.new_cdp_session(page)
+            await asyncio.wait_for(cdp.send("Page.close"), 10)
+        except Exception:
+            pass
+
+
+async def open_process_revision(s: Session, identifier: str) -> dict:
+    """Abre uma revisão nova do processo liberado (para editar na tela de modelagem do SE)."""
+    info = await process_info(s, identifier)
+    page = await s.request("POST", f"{await legacy_prefix(s)}pmapping/pm_activity_ribbon/activity_main_frame.php",
+                           form={"action": "2", "cdactivity": str(info["cdactivity"]), "cdacttype": "6", "cdrev": "",
+                                 "fgtype": "1", "visins": "1"})
+    rev = _rev_info(page["body"])
+    if rev is None:
+        raise SEError(f"a tela do processo {identifier} não trouxe o controle de revisão (sem permissão?)")
+    if "approv" in rev:
+        return {"process": identifier, "cdrevision": rev["cdrevision"], "opened": False}
+    await _new_revision(s, rev)
+    now = await process_info(s, identifier)
+    page = await s.request("POST", f"{await legacy_prefix(s)}pmapping/pm_activity_ribbon/activity_main_frame.php",
+                           form={"action": "2", "cdactivity": str(info["cdactivity"]), "cdacttype": "6", "cdrev": "",
+                                 "fgtype": "1", "visins": "1"})
+    m = re.search(r"var cdrevision = '(\d+)'", page["body"])
+    return {"process": identifier, "cdrevision": int(m.group(1)) if m else now["cdrevision"], "opened": True}
