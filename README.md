@@ -138,24 +138,33 @@ Você: Crie um processo de chamado de TI. O solicitante abre com nome, área, da
 
 O agente usa as ferramentas nesta ordem:
 
-1. `se_build_form` + `se_import_form` → formulário com as seções "Solicitante" e "Atendimento".
-2. `se_build_process` com as etapas:
+1. `se_build_form` + `se_import_form` → formulário com as seções "Solicitante" e "Atendimento"
+   (texto, data, opções, caixa de seleção "Urgente").
+2. `se_form_rules` → a seção Atendimento só aparece depois da abertura, "Urgente" exige justificativa e o
+   solicitante é preenchido com o usuário logado.
+3. `se_build_process` com as etapas (decisão automática, raias por equipe e botões que não cobram
+   obrigatórios):
 
    ```json
    [
-     {"name": "Abertura do chamado", "actions": [{"name": "Enviar", "to": "Triagem"}, {"name": "Cancelar", "to": "@cancelado"}]},
-     {"name": "Triagem", "actions": [{"name": "Atender", "to": "Atendimento"},
-                                     {"name": "Devolver ao solicitante", "to": "Abertura do chamado"},
-                                     {"name": "Cancelar", "to": "@cancelado"}]},
-     {"name": "Atendimento", "actions": [{"name": "Resolvido", "to": "Validação do solicitante"}]},
+     {"name": "Abertura do chamado", "actions": [{"name": "Enviar", "to": "Urgente?"},
+                                                 {"name": "Cancelar", "to": "@cancelado", "skip_required": true}]},
+     {"name": "Urgente?", "decision": [{"when": {"field": "urgente", "checked": true}, "to": "Atendimento"},
+                                       {"to": "Triagem"}]},
+     {"name": "Triagem", "executor": {"team": "TI-TRIAGEM", "name": "Triagem de TI"},
+      "actions": [{"name": "Atender", "to": "Atendimento"},
+                  {"name": "Devolver ao solicitante", "to": "Abertura do chamado", "skip_required": true},
+                  {"name": "Cancelar", "to": "@cancelado", "skip_required": true}]},
+     {"name": "Atendimento", "executor": {"team": "TI-SUPORTE", "name": "Suporte de TI"},
+      "actions": [{"name": "Resolvido", "to": "Validação do solicitante"}]},
      {"name": "Validação do solicitante", "actions": [{"name": "Aprovar", "to": "@finalizado"},
                                                       {"name": "Reabrir", "to": "Atendimento"}]}
    ]
    ```
 
-3. `se_import_process` + `se_release_process` → processo publicado.
-4. `se_start_workflow` + `se_execute_step` em cada etapa → instância encerrada como **Finalizado**.
-5. `se_document_process` → documentação do processo em Markdown.
+4. `se_import_process` + `se_release_process` → processo publicado.
+5. `se_start_workflow` + `se_execute_step` em cada etapa → instância encerrada como **Finalizado**.
+6. `se_document_process` e `se_document_form` → documentação em Markdown, com as regras legíveis.
 
 ## Compatibilidade
 

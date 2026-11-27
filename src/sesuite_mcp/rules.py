@@ -339,6 +339,9 @@ async def save_rule(s: Session, form_doc: dict, event: str, source: str, field: 
             if refused:
                 raise SEError("compilador do SE: " + " ".join([refused, *dialogs]).replace("\n", " "))
         cd = re.search(r"cdformula=(\d+)", (await reloaded.value).url).group(1)
+        # fechar no meio do recarregamento deixa a aba presa: espera o editor voltar
+        await page.wait_for_function(f"() => location.href.includes('cdformula={cd}') && window.frames[0] && "
+                                     "window.frames[0].seEditor && window.frames[0].seEditor.getCompiler()", timeout=30000)
         return {"event": event, "field": field, "cdformula": cd, "replaced": bool(existing)}
     finally:
         try:

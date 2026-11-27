@@ -120,6 +120,11 @@ class Session:
 
     async def wait_login(self, timeout: float = 600) -> bool:
         await self.open()
+        try:  # sessão derrubada deixa a página antiga parada: mostra a tela de login
+            if not await self.logged_in() and "/softexpert/login" not in self.page.url:
+                await self.page.goto(f"{self.base_url}/softexpert/login", wait_until="domcontentloaded")
+        except Exception:
+            pass
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout
         while loop.time() < deadline:

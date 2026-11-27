@@ -42,6 +42,7 @@ def process_markdown(doc: dict) -> str:
         outgoing = {}
         for f in P["sequenceFlowList"].values():
             outgoing.setdefault(f["cdstructfrom"], []).append(f)
+        free = {(x["cdstruct"], x["cdaction"]): x.get("cdformula") for x in P.get("structActionFormList") or []}
         actions = {}
         for a in P["structActionList"]:
             actions.setdefault(a["cdstruct"], []).append(a)
@@ -81,7 +82,10 @@ def process_markdown(doc: dict) -> str:
                 for a in sorted(actions.get(n["cdstruct"], []), key=lambda a: int(a.get("nrorder") or 0)):
                     f = P["sequenceFlowList"].get(a["cdtargetflow"])
                     dest = _name(nodes[f["cdstructto"]]) if f and f["cdstructto"] in nodes else "?"
-                    out.append(f"- Ação **{a['nmaction']}** → {dest}")
+                    rule = (P.get("formulaFormList") or {}).get(str(free.get((a["cdstruct"], a["cdaction"]))))
+                    note = " (não cobra campos obrigatórios)" if rule and \
+                        re.search(r"getActionValue\('','','','[^']+'", rule.get("txcompiled", "")) else ""
+                    out.append(f"- Ação **{a['nmaction']}** → {dest}{note}")
             else:
                 if n["fgtype"] == "34" and status.get(str(n.get("cdrevisionstatus"))):
                     out.append(f"- Situação final da instância: {status[str(n['cdrevisionstatus'])]}")

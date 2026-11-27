@@ -115,6 +115,26 @@ class _Condition:
                 "relationList": {**{k: [] for k in empty}, "attribute": {}, **self.relations}}
 
 
+def _optional_formula(form_doc: dict) -> tuple[str, str, dict]:
+    """Regra de ação que torna todos os campos opcionais antes da validação (padrão dos botões Devolver e
+    Cancelar: o SE não cobra os obrigatórios). Devolve (texto tokenizado, JavaScript, exportFormulaForm)."""
+    F = form_doc["form"]
+    table = F["entityList"][F["oidentity"]]["idname"]
+    attrs = [a for a in F["AttListData"].values() if a["oidentity"] == F["oidentity"]]
+    ent = f"{MARK}1"
+    marks = {a["oidattrmodel"]: f"{MARK}{i}" for i, a in enumerate(attrs, 2)}
+    cols = ",".join(marks.values())
+    text = f"x = $208268('';'';'';'{cols}';'';'';'';'';'')\r\n{RETORNO} {VERDADEIRO}"
+    code = f"_sex=String(op.getActionValue('','','','{cols}','','','','',''));return 'true';"
+    empty = ("webServiceSoapList", "structList", "markWebServiceRestList", "webServiceRestList", "markStructList",
+             "markWebServiceSoapList", "refList", "markReferenceList", "markDatasetList", "datasetList")
+    export = {**{k: [] for k in empty}, "debug": False, "cont": len(marks) + 1,
+              "markEntityList": {F["oidentity"]: ent}, "entityList": {F["oidentity"]: {"idname": table}},
+              "markAttribList": marks, "attList": {o: {"idatt": a["idname"], "ident": table} for o, a in
+                                                   ((a["oidattrmodel"], a) for a in attrs)}}
+    return text, code, export
+
+
 def build_linear(template: dict, identifier: str, name: str, steps: list[str], form_doc: dict) -> dict:
     """Início -> etapas em sequência (botão Avançar) -> Término."""
     return build_process(template, identifier, name, [{"name": s} for s in steps], form_doc)
@@ -128,6 +148,7 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
             {"name": "Prioridade alta?", "decision": [
                 {"when": {"field": "prioridade", "equals": "Alta"}, "to": "Atendimento urgente"},
                 {"to": "Atendimento normal"}]}, ...]
+    Ação com "skip_required": true (ex.: Devolver, Cancelar) não cobra os campos obrigatórios.
     Destinos: nome de outra etapa ou decisão, "@finalizado" ou "@cancelado". Sem "actions", a etapa ganha
     "Avançar" para o próximo item da lista (ou "@finalizado", se for o último). Executor padrão: o iniciador.
     Decisão: roteia sozinha pelo valor dos campos; o último ramo, sem "when", é o caminho padrão.
@@ -257,7 +278,8 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
     for i, n in enumerate(order):  # o motor exige início = 0 e primeira atividade = 1
         n.update(nrorder=str(i), nrstruct=str(i + 1))
 
-    flows, actions, actforms, formassoc, formulas = {}, [], [], {}, {}
+    flows, actions, actforms, formassoc, formulas, action_formulas = {}, [], [], {}, {}, {}
+    optional = _optional_formula(form_doc)
     cond = _Condition(form_doc)
 
     def link(a, b, **extra):
@@ -291,8 +313,13 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
             f = link(a, nodes[act["to"]])
             actions.append({**copy.deepcopy(action_tpl), "cdstruct": a["cdstruct"], "cdtargetflow": f["cdflow"],
                             "cdaction": str(n), "nrorder": str(n), "nmaction": act["name"]})
+            action_rule = None
+            if act.get("skip_required"):
+                action_rule = nid()
+                action_formulas[action_rule] = {**copy.deepcopy(formula_tpl), "cdformula": action_rule, "cdproc": T.get("cdproc"),
+                                                "cdprod": "39", "txformula": optional[0], "txcompiled": optional[1]}
             actforms.append({**copy.deepcopy(actform_tpl), "cdstruct": a["cdstruct"], "cdaction": str(n),
-                             "cdstructactionform": nid(), "cdformula": None, "fgrequirefields": "2",
+                             "cdstructactionform": nid(), "cdformula": action_rule, "fgrequirefields": "2",
                              "idform": form["idform"], "oidform": form["oidform"],
                              "oidrevisionform": form["revisionformoid"], "entid": form["entid"]})
         formassoc[a["cdstruct"]] = [{**copy.deepcopy(formassoc_tpl), **form}]
@@ -310,7 +337,8 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
         # lista de acesso do executor: o SE cria duas por atividade e não habilita a próxima sem elas
         pmstructnotifylistList=[{**copy.deepcopy(x), "cdstruct": a["cdstruct"]} for a in acts for x in acl_tpl],
         pmnotifyassocctrlList=[{**copy.deepcopy(x), "cdstruct": a["cdstruct"]} for a in acts for x in ctrl_tpl],
-        formulaList=formulas, formulaFormList={}, objectassocList={}, objectassocgroupList={},
+        formulaList=formulas, formulaFormList=action_formulas, objectassocList={}, objectassocgroupList={},
+        exportFormulaForm={**optional[2], "cdproc": T.get("cdproc")} if action_formulas else T.get("exportFormulaForm"),
         exportFormula=cond.export(T.get("cdproc")),
         teamList={t["cdteam"]: t for t in teams.values()},
         processFormList={form["oidform"]: {**copy.deepcopy(procform_tpl), **form}},

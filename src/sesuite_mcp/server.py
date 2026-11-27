@@ -70,7 +70,8 @@ def se_build_process(template_procx: str, form_seform: str, identifier: str, nam
     steps: lista de etapas. Cada uma pode ser só o nome (botão "Avançar" para a próxima) ou
     {"name": "Triagem", "executor": {"team": "<identificador da equipe>", "name": "Equipe TI"},
      "actions": [{"name": "Atender", "to": "Atendimento"}, {"name": "Devolver", "to": "Abertura"},
-     {"name": "Cancelar", "to": "@cancelado"}]}.
+     {"name": "Cancelar", "to": "@cancelado", "skip_required": true}]}.
+    "skip_required": true faz o botão não cobrar os campos obrigatórios (padrão para Devolver e Cancelar).
     Decisão automática (gateway), que segue pelo valor dos campos do formulário:
     {"name": "Prioridade alta?", "decision": [{"name": "Sim", "when": {"field": "prioridade", "equals": "Alta"},
      "to": "Atendimento urgente"}, {"name": "Não", "to": "Atendimento normal"}]} (o último ramo, sem "when",
@@ -122,7 +123,7 @@ async def se_enabled_steps(record_key: str) -> list[dict]:
 
 @tool
 async def se_execute_step(record_key: str, step: str | None = None, action: str = "Avançar",
-                          values: dict[str, str] | None = None) -> dict:
+                          values: dict[str, str | bool | int | float] | None = None) -> dict:
     """Executa uma etapa habilitada da instância.
 
     values: campos do formulário da etapa, pelo rótulo exibido (ex.: {"Nome do solicitante": "Ana"}).
