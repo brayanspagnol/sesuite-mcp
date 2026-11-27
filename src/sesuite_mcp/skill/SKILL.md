@@ -59,6 +59,7 @@ Padrões que funcionam (e testados na tela real):
 | Categoria habilita o bloco certo | `alterar` na opção → `enable` no grupo escolhido, `disable` nos outros (repita no `carregar`) |
 | Campo condicional | `alterar` → `show` + `require`; senão `hide` + `clear` |
 | Quem executa a próxima etapa vem do formulário | `fill` com `{"from": "usuario_matricula"}` no campo usado como executor |
+| Ao preencher um campo (e sair dele), habilitar um grupo com campos obrigatórios | botão oculto na área auxiliar com a lógica (`clique` → `when` campo preenchido → `enable` + `require` no grupo; senão `disable` + `optional`); `alterar` no campo e `carregar` só fazem `run` no botão |
 
 Cuidados:
 
@@ -68,6 +69,10 @@ Cuidados:
 - A regra `salvar` não impede a gravação. Para obrigar, use `require`; para liberar Devolver/Cancelar, use
   `skip_required` no botão do processo.
 - Use `dry_run: true` para revisar as fórmulas antes de gravar.
+- Cada evento guarda **uma** fórmula e `se_form_rules` substitui a anterior: mantenha a lista completa de
+  regras do formulário (num arquivo) e envie sempre tudo, não só a regra nova, senão as outras regras do mesmo
+  evento somem.
+- Lógica repetida vai num botão oculto (`"hidden": true`) e é chamada com `run` — o padrão dos formulários reais.
 
 ## 4. Processo (`se_build_process`)
 
