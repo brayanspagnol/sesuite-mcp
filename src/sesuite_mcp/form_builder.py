@@ -2,21 +2,32 @@
 
 O modelo empresta um registro de cada tipo (tabela, atributo, item de tela); tudo recebe OIDs novos.
 Requisitos do modelo: uma seção (FieldSet), um título e um campo de cada tipo usado (texto, texto longo, data).
+Caixa de seleção e botão são derivados do campo de texto e do título quando o modelo não os tem.
 """
 import copy
 import re
 import secrets
+import unicodedata
 
 from .formats import seform
 
 # tipo do campo -> (fgtype do item, fgtypeattribute do atributo)
-KINDS = {"text": (seform.TEXT, "1"), "textarea": (seform.TEXTAREA, "2"), "date": (seform.DATE, "6")}
+KINDS = {"text": (seform.TEXT, "1"), "textarea": (seform.TEXTAREA, "2"), "date": (seform.DATE, "6"),
+         "checkbox": (seform.CHECKBOX, "7")}
+DERIVED = {seform.CHECKBOX: (seform.TEXT, "1")}  # tipo ausente no modelo -> (item, atributo) de onde clonar
 IDENT = re.compile(r"^[a-z][a-z0-9_]{0,29}$")
 
 
+def _slug(text: str) -> str:
+    plain = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+    return "".join(w.capitalize() for w in re.findall(r"[A-Za-z0-9]+", plain))[:40] or "Secao"
+
+
 def build_form(template: dict, idform: str, name: str, table: str, sections: list[dict]) -> dict:
-    """sections: [{"title": "Solicitação", "fields": [{"id": "nome", "label": "Nome", "type": "text",
-    "required": True}]}]. table: identificador da tabela nova (minúsculas, sem espaço)."""
+    """sections: [{"title": "Solicitação", "id": "secSolicitacao", "fields": [{"id": "nome", "label": "Nome",
+    "type": "text", "required": True}, {"id": "buscar", "label": "Buscar", "type": "button"}]}].
+    O "id" da seção (opcional; padrão "sec" + título) é o que as regras usam para exibir/ocultar a seção.
+    table: identificador da tabela nova (minúsculas, sem espaço)."""
     if not IDENT.match(table):
         raise ValueError("identificador da tabela: minúsculas, números e _, começando por letra (até 30)")
     doc = copy.deepcopy(template)
@@ -48,33 +59,46 @@ def build_form(template: dict, idform: str, name: str, table: str, sections: lis
 
     attrs, items, order, seen = {}, {}, [], set()
     title = copy.deepcopy(items_tpl[seform.PANEL])
-    title.update(nmlabel="Cabeçalho", oid=secrets.token_hex(16), oidrefstruct=secrets.token_hex(16))
+    title.update(nmlabel="Cabeçalho", idstruct="secCabecalho", oid=secrets.token_hex(16), oidrefstruct=secrets.token_hex(16))
     head = copy.deepcopy(items_tpl[seform.LABEL])
     head.update(nmlabel=name, oid=secrets.token_hex(16), oidrefstruct=secrets.token_hex(16))
     order += [title, head]
     for sec in sections:
         panel = copy.deepcopy(items_tpl[seform.PANEL])
-        panel.update(nmlabel=sec["title"], oid=secrets.token_hex(16), oidrefstruct=secrets.token_hex(16))
+        sid = sec.get("id") or "sec" + _slug(sec["title"])
+        if sid in seen:
+            raise ValueError(f"identificador de seção repetido: {sid}")
+        seen.add(sid)
+        panel.update(nmlabel=sec["title"], idstruct=sid, oid=secrets.token_hex(16), oidrefstruct=secrets.token_hex(16))
         order.append(panel)
         for f in sec["fields"]:
             kind = f.get("type", "text")
-            if kind not in KINDS:
-                raise ValueError(f"tipo de campo '{kind}' não suportado; use {sorted(KINDS)}")
+            if kind not in (*KINDS, "button"):
+                raise ValueError(f"tipo de campo '{kind}' não suportado; use {sorted([*KINDS, 'button'])}")
             if not IDENT.match(f["id"]) or f["id"] in seen:
                 raise ValueError(f"identificador de campo inválido ou repetido: {f['id']}")
             seen.add(f["id"])
+            if kind == "button":  # botão não tem coluna; é o título clonado com outro tipo
+                it = copy.deepcopy(items_tpl[seform.LABEL])
+                it.update(fgtype=seform.BUTTON, nmlabel=f["label"], idstruct=f["id"], oid=secrets.token_hex(16),
+                          oidrefstruct=secrets.token_hex(16))
+                order.append(it)
+                continue
             item_type, attr_type = KINDS[kind]
-            if attr_type not in attrs_tpl or item_type not in items_tpl:
+            src_item, src_attr = (item_type, attr_type) if item_type in items_tpl and attr_type in attrs_tpl \
+                else DERIVED.get(item_type, (item_type, attr_type))
+            if src_attr not in attrs_tpl or src_item not in items_tpl:
                 raise ValueError(f"o formulário-modelo não tem um campo do tipo '{kind}'")
-            a = copy.deepcopy(attrs_tpl[attr_type])
+            a = copy.deepcopy(attrs_tpl[src_attr])
+            a["fgtypeattribute"] = attr_type
             a.update(oid=secrets.token_hex(16), oidattrmodel=secrets.token_hex(16), idname=f["id"], nmlabel=f["label"],
                      cdtranslation=None, cdtranslationhelp=None)
             if a.get("oidefaultvalue"):
                 a["oidefaultvalue"] = secrets.token_hex(16)
             attrs[a["oidattrmodel"]] = a
-            it = copy.deepcopy(items_tpl[item_type])
-            it.update(oid=secrets.token_hex(16), oidrefstruct=secrets.token_hex(16), nmlabel=f["label"], oidattributemodel=a["oidattrmodel"],
-                      fgrequired="1" if f.get("required") else "2")
+            it = copy.deepcopy(items_tpl[src_item])
+            it.update(fgtype=item_type, oid=secrets.token_hex(16), oidrefstruct=secrets.token_hex(16), nmlabel=f["label"],
+                      idstruct=f["id"], oidattributemodel=a["oidattrmodel"], fgrequired="1" if f.get("required") else "2")
             if kind == "textarea":
                 it["vlheight"] = f"{float(f.get('height', 120)):.12f}"
             order.append(it)

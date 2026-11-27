@@ -6,7 +6,8 @@ from pathlib import Path
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from . import api, docs, form_builder, process_builder, rules, workflow
+from . import api, docs, form_builder, process_builder, workflow
+from . import rules as formrules
 from .browser import Session
 from .formats import procx, seform
 
@@ -64,18 +65,24 @@ async def se_export_process(identifier: str, save_to: str) -> str:
 @tool
 def se_build_process(template_procx: str, form_seform: str, identifier: str, name: str,
                      steps: list[dict | str], save_to: str) -> str:
-    """Gera (sem importar) um processo com uma raia, todas as etapas executadas pelo iniciador.
+    """Gera (sem importar) um processo com etapas, botões, decisões automáticas e uma raia por executor.
 
     steps: lista de etapas. Cada uma pode ser só o nome (botão "Avançar" para a próxima) ou
-    {"name": "Triagem", "actions": [{"name": "Atender", "to": "Atendimento"},
-    {"name": "Devolver", "to": "Abertura"}, {"name": "Cancelar", "to": "@cancelado"}]}.
-    Destinos: nome de outra etapa, "@finalizado" ou "@cancelado".
+    {"name": "Triagem", "executor": {"team": "<identificador da equipe>", "name": "Equipe TI"},
+     "actions": [{"name": "Atender", "to": "Atendimento"}, {"name": "Devolver", "to": "Abertura"},
+     {"name": "Cancelar", "to": "@cancelado"}]}.
+    Decisão automática (gateway), que segue pelo valor dos campos do formulário:
+    {"name": "Prioridade alta?", "decision": [{"name": "Sim", "when": {"field": "prioridade", "equals": "Alta"},
+     "to": "Atendimento urgente"}, {"name": "Não", "to": "Atendimento normal"}]} (o último ramo, sem "when",
+    é o caminho padrão; condições como em se_form_rules: equals, not_equals, in, not_in, empty, checked, all, any).
+    Destinos: nome de outra etapa ou decisão, "@finalizado" ou "@cancelado". Executor padrão: o iniciador.
+    O identificador de cada etapa é o próprio nome (use-o em {"step": ...} nas regras do formulário).
     template_procx: processo exportado do próprio ambiente, usado como modelo.
     form_seform: formulário já criado no SE (o arquivo salvo por se_import_form).
     """
     norm = [{"name": st} if isinstance(st, str) else st for st in steps]
     doc = process_builder.build_process(procx.loads(_read(template_procx)), identifier, name, norm,
-                                        seform.form_refs(seform.loads(_read(form_seform))))
+                                        seform.loads(_read(form_seform)))
     Path(save_to).expanduser().write_bytes(procx.dumps(doc))
     return f"Processo {identifier} gerado em {save_to} com {len(steps)} etapa(s). Importe com se_import_process."
 
@@ -129,8 +136,10 @@ def se_build_form(template_seform: str, idform: str, name: str, table: str, sect
     """Gera (sem importar) um formulário com layout automático em seções de 2 colunas.
 
     template_seform: um formulário exportado do próprio ambiente, usado como modelo (precisa ter seção, título
-    e campos dos tipos usados). sections: [{"title": "Solicitante", "fields": [{"id": "nome",
-    "label": "Nome", "type": "text|textarea|date", "required": true}]}]. table: identificador da tabela nova.
+    e campos dos tipos usados). sections: [{"title": "Solicitante", "id": "secSolicitante", "fields": [{"id": "nome",
+    "label": "Nome", "type": "text|textarea|date|checkbox|button", "required": true}]}].
+    O "id" da seção (opcional, padrão "sec" + título) é usado pelas regras para exibir/ocultar a seção inteira.
+    table: identificador da tabela nova.
     """
     doc = form_builder.build_form(seform.loads(_read(template_seform)), idform, name, table, sections)
     Path(save_to).expanduser().write_bytes(seform.dumps(doc))
@@ -140,7 +149,7 @@ def se_build_form(template_seform: str, idform: str, name: str, table: str, sect
 @tool
 async def se_import_form(path: str, save_imported_to: str) -> dict:
     """Importa um .seform como formulário novo e salva o export do formulário já criado no SE
-    (use esse arquivo em se_build_linear_process)."""
+    (use esse arquivo em se_build_process, se_form_rules e se_document_form)."""
     s = session()
     r = await api.import_form(s, seform.loads(_read(path)))
     data = await api.export_form(s, r["oidrevisionform"], r["oidentity"])
@@ -149,23 +158,60 @@ async def se_import_form(path: str, save_imported_to: str) -> dict:
 
 
 @tool
-async def se_form_rule(form_seform: str, event: str, rule: str, field: str | None = None) -> dict:
-    """Cria ou substitui uma regra de formulário, compilada e salva pelo editor do próprio SE Suite.
+async def se_form_rules(form_seform: str, rules: list[dict], dry_run: bool = False) -> list[dict]:
+    """Cria as regras do formulário a partir de uma descrição declarativa (sem escrever fórmula).
 
-    form_seform: o arquivo salvo por se_import_form. event: "carregar" (ao abrir o formulário),
-    "alterar" (quando o campo muda) ou "clique" (botão); para "alterar"/"clique" informe field
-    (rótulo ou identificador da coluna).
-    rule: texto na linguagem de fórmulas do SE. Regras práticas:
-    - termine sempre com RETORNO VERDADEIRO; todo SE precisa de SENAO com alguma instrução, e FIM;
-    - leia campos em variável antes de comparar: v = VALORCAMPO('tabela';'coluna') e depois SE(v = 'x');
-    - não use nomes de função como variável (ex.: hoje); variável usada depois de um SE precisa ser criada antes dele;
-    - ACAO(habilitar; desabilitar; obrigatório; opcional; exibir; ocultar; limpar; recarregar; preencher; valor...)
-      recebe listas de colunas separadas por vírgula; o valor a preencher deve ser uma variável;
-    - datas são preenchidas como texto 'AAAA-MM-DD'.
-    Exemplo: v = VALORCAMPO('chamado';'prioridade') / SE(v = 'Alta') / x = ACAO('';'';'area';'';'';'';'';'';'')
-    / SENAO / x = ACAO('';'';'';'area';'';'';'';'';'') / FIM / RETORNO VERDADEIRO (uma instrução por linha).
+    form_seform: o arquivo salvo por se_import_form. Cada regra:
+    {"on": "carregar|alterar|clique|salvar", "field": "<campo ou botão, para alterar/clique>",
+     "when": <condição, opcional>, "then": <ações>, "else": <ações, opcional>}
+    Condição: {"field": "Prioridade", "equals": "Alta"} | "not_equals" | "in": [...] | "not_in": [...] |
+    "empty": true/false | "checked": true/false (caixa de seleção); {"step": "Triagem"} ou {"step": [...]}
+    (etapa atual do workflow = nome da etapa criada por se_build_process); {"all": [...]} e {"any": [...]}.
+    Ações: "enable", "disable", "require", "optional", "show", "hide", "clear" (listas de campos ou de seções;
+    ocultar também tira a obrigatoriedade), "fill": {"Campo": "texto" | {"field": "Outro campo"} |
+    {"from": "usuario|usuario_login|iniciador|iniciador_login|etapa|etapa_nome|instancia|titulo|hoje"}},
+    "text": {"idDoRotulo": "texto"}, "alert": "mensagem", "run": ["idDoBotao"].
+    "salvar" roda antes de gravar (bom para preencher ou avisar), mas não impede a gravação: para exigir
+    um campo use "require".
+    Campos são achados pelo identificador da coluna, identificador do item ou rótulo; seções pelo "id".
+    Regras do mesmo evento/campo viram uma fórmula só, que substitui a anterior do evento.
+    dry_run=true só devolve as fórmulas geradas, sem gravar.
     """
-    return await rules.save_rule(session(), seform.loads(_read(form_seform)), event, rule, field)
+    doc = seform.loads(_read(form_seform))
+    built = formrules.build_rules(doc, rules)
+    if dry_run:
+        return built
+    out = []
+    for r in built:
+        res = await formrules.save_rule(session(), doc, r["event"], r["source"], r["field"])
+        out.append({**res, "source": r["source"]})
+    return out
+
+
+@tool
+async def se_form_rule(form_seform: str, event: str, rule: str, field: str | None = None) -> dict:
+    """Cria ou substitui uma regra escrita na linguagem de fórmulas do SE (para o que se_form_rules não cobre).
+
+    form_seform: o arquivo salvo por se_import_form. event: "carregar" (ao abrir), "salvar" (antes de gravar;
+    não impede a gravação), "alterar" (quando o campo muda) ou "clique" (botão); para "alterar"/"clique" informe
+    field (rótulo ou identificador da coluna). O compilador do SE valida o texto antes de gravar.
+    Regras práticas da linguagem:
+    - uma instrução por linha; comentários com //; termine com RETORNO VERDADEIRO;
+    - SE(cond) ... SENAO ... FIM, com alguma instrução no SENAO; E / OU entre condições;
+    - leia campos em variável antes de comparar: v = VALORCAMPO('tabela';'coluna'), depois SE(v = 'x');
+    - variáveis usadas depois de um SE devem ser criadas antes dele; não use nome de função como variável;
+    - ACAO(habilitar; desabilitar; obrigatório; opcional; exibir; ocultar; limpar; recarregar; preencher; valor...)
+      recebe colunas separadas por vírgula; os valores de preenchimento devem ser variáveis;
+    - seções: ACAOGRUPO('idSecao';'ops';'') e ACAOITEMGRAFICO('idSecao';'ops';''), com as operações por NOME
+      (número vira vazio): Habilitar, Desabilitar, Requerido, Não requerido, Exibir, Ocultar, Limpar
+      (ex.: 'Desabilitar,Não requerido,Ocultar');
+    - funções de contexto também recebem o NOME da opção: ATIVIDADE('Identificador'|'Nome'),
+      USUARIOLOGADO('Login'|'Matrícula'|'Nome'|'Código'), INICIADOR('Login'|'Matrícula'|'Nome');
+      IDENTIFICADORSESUITE(); TITULOPROCESSO(); ALERT('msg'); EXECUTESCRIPT('idBotao';'4') executa a regra de
+      clique de um botão; funções não podem ser aninhadas (ANO(HOJE()) não compila);
+    - datas são preenchidas como texto 'AAAA-MM-DD'. Veja docs/REGRAS.md.
+    """
+    return await formrules.save_rule(session(), seform.loads(_read(form_seform)), event, rule, field)
 
 
 @tool

@@ -1,11 +1,33 @@
 """Documentação em Markdown a partir dos exports (.procx / .seform), sem acessar o SE Suite."""
+import re
+
 from .formats import seform
+from .rules import decode, existing_rules
 
 KINDS = {"1": "Atividade", "5": "Início", "8": "Gateway paralelo", "9": "Decisão", "22": "Evento de espera",
          "23": "Evento intermediário", "34": "Término", "40": "Link (envio)", "41": "Link (recebimento)"}
 EXECUTORS = {"1": "Equipe", "4": "Iniciador do workflow"}  # só os tipos confirmados em execução
 FIELDS = {seform.TEXT: "Texto", seform.TEXTAREA: "Texto longo", seform.DATE: "Data", seform.SELECT: "Lista",
-          seform.GRID: "Grade", seform.LABEL: "Rótulo", seform.PANEL: "Seção", seform.IMAGE: "Imagem"}
+          seform.GRID: "Grade", seform.LABEL: "Rótulo", seform.PANEL: "Seção", seform.IMAGE: "Imagem",
+          seform.CHECKBOX: "Caixa de seleção", seform.RADIO: "Opção", seform.BUTTON: "Botão"}
+
+
+def _condition(P: dict, cdformula) -> str:
+    """Condição de um caminho de decisão, legível (o SE grava a fórmula com códigos e marcadores)."""
+    f = P.get("formulaList", {}).get(str(cdformula)) or {}
+    marks = {}
+    rel = (P.get("exportFormula") or {}).get("relationList") or {}
+    for ent, mark in (rel.get("entity") or {}).items():
+        marks[mark] = ent
+    for a in (rel.get("entityattrib") or {}).values():
+        marks[a["key"]] = a["idname"]
+    text = decode(f.get("txformula"))
+    text = re.sub(r"[0-9a-f]{32}_\d+", lambda m: marks.get(m.group(0), m.group(0)), text)
+    m = re.search(r"\bSE\s*\((.*)\)\s*\n\s*RETORNO VERDADEIRO", text, re.S)
+    reads = dict(re.findall(r"(\w+) = VALORCAMPO\('[^']*';'([^']*)'\)", text))
+    if not m:
+        return "fórmula " + str(cdformula)
+    return re.sub(r"\b\w+\b", lambda w: reads.get(w.group(0), w.group(0)), m.group(1)).strip()
 
 
 def _name(n):
@@ -25,6 +47,7 @@ def process_markdown(doc: dict) -> str:
             actions.setdefault(a["cdstruct"], []).append(a)
         forms = {k: [x["idform"] + " - " + x["nmform"] for x in v] for k, v in P["formAssocList"].items()}
         lanes = {k: v["nmlane"] for k, v in P["laneList"].items()}
+        teams = {k: f"{v.get('idteam')} - {v.get('nmteam')}" for k, v in (P.get("teamList") or {}).items()}
         status = {k: f"{v.get('idrevisionstatus')} - {v.get('nmrevisionstatus')}" for k, v in P.get("revisionstatusList", {}).items()}
 
         out += [f"# {meta['idactivity']} - {meta['nmactivity']}", ""]
@@ -48,7 +71,11 @@ def process_markdown(doc: dict) -> str:
             if n["fgtype"] == "1":
                 ex = n.get("fgexecutortype")
                 out.append(f"- Raia: {lanes.get(n.get('cdlane'), '-')}")
-                out.append(f"- Executor: {EXECUTORS.get(ex, f'tipo {ex}')}")
+                who = EXECUTORS.get(ex, f"tipo {ex}")
+                if ex == "1" and n.get("cdteam"):
+                    who += f" {teams.get(str(n['cdteam']), n['cdteam'])}"
+                out.append(f"- Identificador: `{n.get('idstruct')}`")
+                out.append(f"- Executor: {who}")
                 if forms.get(n["cdstruct"]):
                     out.append(f"- Formulário: {', '.join(forms[n['cdstruct']])}")
                 for a in sorted(actions.get(n["cdstruct"], []), key=lambda a: int(a.get("nrorder") or 0)):
@@ -58,8 +85,13 @@ def process_markdown(doc: dict) -> str:
             else:
                 if n["fgtype"] == "34" and status.get(str(n.get("cdrevisionstatus"))):
                     out.append(f"- Situação final da instância: {status[str(n['cdrevisionstatus'])]}")
-                for f in outgoing.get(n["cdstruct"], []):
-                    label = f" ({f['nmflow']})" if f.get("nmflow") else ""
+                for f in sorted(outgoing.get(n["cdstruct"], []), key=lambda f: f.get("fgdefaultflow") == "1"):
+                    label = f.get("nmflow") or f.get("idflow")
+                    label = f" ({label})" if label else ""
+                    if f.get("cdformula"):
+                        label += f" quando `{_condition(P, f['cdformula'])}`"
+                    elif n["fgtype"] in ("8", "9") and f.get("fgdefaultflow") == "1":
+                        label += " (caminho padrão)"
                     out.append(f"- Segue para: {_name(nodes[f['cdstructto']])}{label}")
             out.append("")
     return "\n".join(out)
@@ -79,4 +111,13 @@ def form_markdown(doc: dict) -> str:
         a = attrs.get(v.get("oidattributemodel") or "")
         out.append(f"| {v['nmlabel']} | {FIELDS.get(v['fgtype'], v['fgtype'])} | {a['idname'] if a else '-'} | "
                    f"{'sim' if v.get('fgrequired') == '1' else 'não'} |")
+    sections = [v for v in items if v["fgtype"] == seform.PANEL and v.get("idstruct")]
+    if sections:
+        out += ["", "## Seções", "", *[f"- {v['nmlabel']}: `{v['idstruct']}`" for v in sections]]
+    rules = [r for r in existing_rules(doc) if r["source"]]
+    if rules:
+        out += ["", "## Regras", ""]
+        for r in sorted(rules, key=lambda r: (r["event"], r["field"] or "")):
+            out += [f"### {r['event'].capitalize()}" + (f": {r['field']}" if r["field"] else ""), "", "```",
+                    r["source"], "```", ""]
     return "\n".join(out) + "\n"

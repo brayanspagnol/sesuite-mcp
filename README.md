@@ -32,11 +32,12 @@ SE Suite, inicia o workflow e documenta tudo.
 
 - **Formulários**: gera tabela, campos e layout automático em seções de duas colunas, e importa sem
   passar pelo assistente da tela.
-- **Processos**: etapas com vários botões (avançar, devolver, cancelar), retornos e fins
-  "Finalizado" ou "Cancelado".
+- **Processos**: etapas com vários botões (avançar, devolver, cancelar), retornos, decisões automáticas
+  pelo valor dos campos e fins "Finalizado" ou "Cancelado".
 - **Publicação**: importa e libera a revisão do processo, deixando pronto para uso.
-- **Regras de formulário**: escreve regras na linguagem de fórmulas do SE (ao carregar, ao alterar campo,
-  clique) e usa o compilador do próprio SE para validar e gravar.
+- **Regras de formulário**: descreva o comportamento em JSON (mostrar/ocultar seções, exigir, bloquear,
+  preencher com usuário ou etapa, comportamento por etapa) e o MCP gera a fórmula do SE, validada e gravada
+  pelo compilador do próprio SE. Veja [docs/REGRAS.md](docs/REGRAS.md).
 - **Workflow**: inicia instâncias, lista tarefas, executa etapas e preenche o formulário pelos rótulos dos campos.
 - **Documentação**: transforma qualquer processo ou formulário exportado em Markdown.
 - **Login de verdade**: você entra pelo navegador (SSO e MFA funcionam); o MCP nunca vê senha nem cookie.
@@ -112,11 +113,12 @@ claude mcp add sesuite \
 | Ferramenta | O que faz | Login |
 |---|---|:---:|
 | `se_login` | Abre o navegador e espera você entrar | — |
-| `se_build_form` | Gera um formulário com layout automático a partir de um formulário-modelo | |
+| `se_build_form` | Gera um formulário com layout automático (texto, texto longo, data, caixa de seleção, botão) | |
 | `se_import_form` | Importa o formulário e salva o export já criado no SE | ✅ |
-| `se_form_rule` | Cria ou substitui uma regra do formulário (ao carregar, ao alterar campo, clique), compilada pelo próprio SE | ✅ |
+| `se_form_rules` | Cria as regras do formulário a partir de uma descrição declarativa | ✅ |
+| `se_form_rule` | Grava uma fórmula escrita à mão (ao carregar, salvar, alterar campo, clique) | ✅ |
 | `se_export_process` | Exporta um processo pelo identificador | ✅ |
-| `se_build_process` | Gera um processo com etapas, botões, retornos e fins Finalizado/Cancelado | |
+| `se_build_process` | Gera um processo com etapas, botões, retornos, decisões automáticas e fins Finalizado/Cancelado | |
 | `se_import_process` | Importa um processo (valida antes de enviar) | ✅ |
 | `se_release_process` | Libera a revisão do processo | ✅ |
 | `se_start_workflow` | Inicia uma instância de workflow | ✅ |
@@ -180,9 +182,9 @@ atualização do SE Suite pode mudar alguma delas; por isso cada resposta inespe
 - [x] Processos com vários botões, retornos e fins Finalizado/Cancelado
 - [x] Liberação de revisão, início de workflow e execução de etapas
 - [x] Documentação em Markdown
-- [x] Regras de formulário (habilitar, desabilitar, obrigatório, preencher, mostrar/ocultar) ao carregar e ao alterar campo
-- [ ] Decisões automáticas (gateway com condição em campo)
-- [ ] Raias por equipe e executores por função
+- [x] Regras de formulário declarativas: seções, obrigatoriedade, preenchimento, comportamento por etapa, botões
+- [x] Decisões automáticas (gateway com condição em campo)
+- [ ] Raias por equipe (implementado, falta validar em execução)
 - [ ] Formulários responsivos
 - [ ] Atividades de sistema e subprocessos
 

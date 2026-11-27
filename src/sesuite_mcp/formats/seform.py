@@ -14,6 +14,7 @@ HEX32 = re.compile(r"^[0-9a-f]{32}$")
 
 # fgtype dos itens do designer (observado na versão de export 2.02.04)
 PANEL, LABEL, IMAGE, SELECT, TEXT, DATE, TEXTAREA, GRID = "7", "10", "13", "1", "3", "14", "17", "16"
+CHECKBOX, RADIO, BUTTON = "2", "6", "23"
 
 
 def loads(data: bytes) -> dict:
