@@ -214,7 +214,7 @@ class _Formula:
             it = _find(self.items, name)
             if it["type"] != seform.BUTTON or not it["id"]:
                 raise ValueError(f"'{name}' não é um botão com identificador")
-            lines.append(f"x = EXECUTESCRIPT('{it['id']}';'4')")
+            lines.append(f"x = EXECUTESCRIPT('{it['id']}';'Clique')")  # o compilador do servidor quer o nome do evento
         return lines
 
     def add(self, rule: dict):

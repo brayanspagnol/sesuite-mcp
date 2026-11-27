@@ -257,7 +257,7 @@ async def se_form_rule(form_seform: str, event: str, rule: str, field: str | Non
       (ex.: 'Desabilitar,Não requerido,Ocultar');
     - funções de contexto também recebem o NOME da opção: ATIVIDADE('Identificador'|'Nome'),
       USUARIOLOGADO('Login'|'Matrícula'|'Nome'|'Código'), INICIADOR('Login'|'Matrícula'|'Nome');
-      IDENTIFICADORSESUITE(); TITULOPROCESSO(); ALERT('msg'); EXECUTESCRIPT('idBotao';'4') executa a regra de
+      IDENTIFICADORSESUITE(); TITULOPROCESSO(); ALERT('msg'); EXECUTESCRIPT('idBotao';'Clique') executa a regra de
       clique de um botão; funções não podem ser aninhadas (ANO(HOJE()) não compila);
     - datas são preenchidas como texto 'AAAA-MM-DD'. Veja docs/REGRAS.md.
     """

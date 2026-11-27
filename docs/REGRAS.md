@@ -134,7 +134,7 @@ Regras que o compilador cobra:
 | `ACAO(hab; desab; obrig; opcional; exibir; ocultar; limpar; recarregar; preencher; valores...)` | ação em campos; cada posição recebe colunas separadas por vírgula |
 | `ACAOGRUPO('idSecao';'ops';'')` | ação em todos os campos de uma seção |
 | `ACAOITEMGRAFICO('id';'ops';valor)` | ação no item gráfico (seção, botão, rótulo); com valor, troca o texto |
-| `EXECUTESCRIPT('idBotao';'4')` | executa a regra de clique de um botão |
+| `EXECUTESCRIPT('idBotao';'Clique')` | executa a regra de clique de um botão |
 | `ATIVIDADE('Identificador')` ou `('Nome')` | etapa atual |
 | `USUARIOLOGADO('Login'\|'Matrícula'\|'Nome'\|'Código')` | usuário logado |
 | `INICIADOR('Login'\|'Matrícula'\|'Nome')`, `SOLICITANTE(...)` | iniciador, solicitante |
