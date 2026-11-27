@@ -6,7 +6,7 @@ from pathlib import Path
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from . import api, docs, process_builder, workflow
+from . import api, docs, form_builder, process_builder, workflow
 from .browser import Session
 from .formats import procx, seform
 
@@ -62,15 +62,20 @@ async def se_export_process(identifier: str, save_to: str) -> str:
 
 
 @tool
-def se_build_linear_process(template_procx: str, form_seform: str, identifier: str, name: str,
-                            steps: list[str], save_to: str) -> str:
-    """Gera (sem importar) um processo Início -> etapas -> Término, todas executadas pelo iniciador.
+def se_build_process(template_procx: str, form_seform: str, identifier: str, name: str,
+                     steps: list[dict | str], save_to: str) -> str:
+    """Gera (sem importar) um processo com uma raia, todas as etapas executadas pelo iniciador.
 
-    template_procx: um processo exportado do próprio ambiente, usado como modelo.
-    form_seform: export do formulário que as etapas vão usar (o formulário já precisa existir no SE).
+    steps: lista de etapas. Cada uma pode ser só o nome (botão "Avançar" para a próxima) ou
+    {"name": "Triagem", "actions": [{"name": "Atender", "to": "Atendimento"},
+    {"name": "Devolver", "to": "Abertura"}, {"name": "Cancelar", "to": "@cancelado"}]}.
+    Destinos: nome de outra etapa, "@finalizado" ou "@cancelado".
+    template_procx: processo exportado do próprio ambiente, usado como modelo.
+    form_seform: formulário já criado no SE (o arquivo salvo por se_import_form).
     """
-    doc = process_builder.build_linear(procx.loads(_read(template_procx)), identifier, name, steps,
-                                       seform.form_refs(seform.loads(_read(form_seform))))
+    norm = [{"name": st} if isinstance(st, str) else st for st in steps]
+    doc = process_builder.build_process(procx.loads(_read(template_procx)), identifier, name, norm,
+                                        seform.form_refs(seform.loads(_read(form_seform))))
     Path(save_to).expanduser().write_bytes(procx.dumps(doc))
     return f"Processo {identifier} gerado em {save_to} com {len(steps)} etapa(s). Importe com se_import_process."
 
@@ -117,6 +122,30 @@ async def se_execute_step(record_key: str, step: str | None = None, action: str 
     Campos não informados mantêm o valor atual.
     """
     return await workflow.execute_step(session(), record_key, step, action, values)
+
+
+@tool
+def se_build_form(template_seform: str, idform: str, name: str, table: str, sections: list[dict], save_to: str) -> str:
+    """Gera (sem importar) um formulário com layout automático em seções de 2 colunas.
+
+    template_seform: um formulário exportado do próprio ambiente, usado como modelo (precisa ter seção, título
+    e campos dos tipos usados). sections: [{"title": "Solicitante", "fields": [{"id": "nome",
+    "label": "Nome", "type": "text|textarea|date", "required": true}]}]. table: identificador da tabela nova.
+    """
+    doc = form_builder.build_form(seform.loads(_read(template_seform)), idform, name, table, sections)
+    Path(save_to).expanduser().write_bytes(seform.dumps(doc))
+    return f"Formulário {idform} gerado em {save_to}. Importe com se_import_form."
+
+
+@tool
+async def se_import_form(path: str, save_imported_to: str) -> dict:
+    """Importa um .seform como formulário novo e salva o export do formulário já criado no SE
+    (use esse arquivo em se_build_linear_process)."""
+    s = session()
+    r = await api.import_form(s, seform.loads(_read(path)))
+    data = await api.export_form(s, r["oidrevisionform"], r["oidentity"])
+    Path(save_imported_to).expanduser().write_bytes(data)
+    return {**r, "saved": save_imported_to}
 
 
 @tool

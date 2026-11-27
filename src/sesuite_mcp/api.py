@@ -93,3 +93,40 @@ async def start_workflow(s: Session, process_id: str, title: str) -> dict:
     if body.get("Status") != "SUCCESS":
         raise SEError(f"workflow não iniciado (código {body.get('Code')}): {body.get('Detail')}")
     return {"instance": body["RecordID"], "record_key": body["RecordKey"], "first_task": body.get("TaskKey")}
+
+
+_IMPORT_WEBSERVICE = {"webserviceConfig": [], "itemWithWebservice": [], "struct": [], "entity": [], "reference": [], "attribute": [],
+                      "dataSourceStrategy": {"restDataSource": {"dataSource": [], "method": []},
+                                             "soapDataSource": {"dataSource": [], "method": []}},
+                      "webserviceError": {"message": None, "requestParam": [], "responseParam": []}}
+
+
+async def import_form(s: Session, doc: dict) -> dict:
+    """Importa um formulário novo (o mesmo que o assistente FO005 > Importar faz no último passo).
+
+    Tabela e campos são sempre criados; a categoria da tabela precisa existir no ambiente (por isso o
+    formulário-modelo deve ser exportado do próprio ambiente).
+    """
+    F = json.loads(json.dumps(doc["form"]))
+    rev = next(iter(F["formData"].values()))
+    for oid, e in F["entityList"].items():
+        e.update(newoidentity="", newentityname=f"{e['idname']} - {e['nmdisplayname']}")
+    F.update(categoryListTo={k: k for k in F["categoryList"]}, entityListTo={k: "" for k in F["entityList"]},
+             attListTo={k: "" for k in F["AttListData"]}, importWebservice=_IMPORT_WEBSERVICE,
+             newFormData={"operation": "new", "oidrevisionform": "", "idform": rev["idform"], "nmform": rev["nmform"]})
+    F["exportWebservice"]["di"] = []
+    payload = base64.b64encode(json.dumps({"form": F}, ensure_ascii=False).encode()).decode()
+    r = await s.request("POST", "/se/form/efms_import_wizard/import_form_action_save.php",
+                        form={"json": json.dumps({"objectform": payload}), "onlyNewDataSet": "2"})
+    body = _json(r, "import de formulário")
+    if not body or body.get("status") != "SUCCESS":
+        raise SEError(f"import de formulário recusado: {r['body'][:300]}")
+    return {"form": rev["idform"], "oidrevisionform": body["oidRevisionForm"], "oidentity": body["oidEntity"]}
+
+
+async def export_form(s: Session, oidrevisionform: str, oidentity: str) -> bytes:
+    r = await s.request("POST", "/se/form/efms_export/export_form.php", binary=True,
+                        form={"oidrevisionform": oidrevisionform, "oidentity": oidentity})
+    if r["status"] != 200:
+        raise SEError(f"export de formulário: HTTP {r['status']}")
+    return base64.b64decode(r["body"])

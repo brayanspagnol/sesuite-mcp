@@ -22,7 +22,9 @@ no **SoftExpert SE Suite** a partir de um agente de IA (Claude Code, Claude Desk
 |---|---|---|
 | `se_login` | Abre o navegador e espera o login | — |
 | `se_export_process` | Exporta um processo para `.procx` | sim |
-| `se_build_linear_process` | Gera um processo Início → etapas → Término a partir de um modelo | não |
+| `se_build_form` | Gera um formulário com layout automático a partir de um formulário-modelo | não |
+| `se_import_form` | Importa o formulário (sem o assistente da tela) e salva o export já criado | sim |
+| `se_build_process` | Gera um processo com etapas, botões, retornos e fins Finalizado/Cancelado | não |
 | `se_import_process` | Importa um `.procx` (valida antes de enviar) | sim |
 | `se_release_process` | Libera a revisão do processo (deixa pronto para instanciar) | sim |
 | `se_start_workflow` | Inicia uma instância de workflow | sim |
@@ -32,12 +34,13 @@ no **SoftExpert SE Suite** a partir de um agente de IA (Claude Code, Claude Desk
 | `se_document_process` | Documenta um processo em Markdown | não |
 | `se_document_form` | Documenta um formulário em Markdown | não |
 
-Ainda em desenvolvimento: criar formulários por API (hoje o import de formulário usa o assistente da tela),
-formulários responsivos, regras de formulário (mostrar/ocultar, habilitar, obrigatório, preencher, botões e
-scripts), decisões (gateways) e raias por equipe.
+Fluxo validado de ponta a ponta no SE Suite 2.2.4: gerar formulário → importar → gerar processo com
+botões de avançar, devolver e cancelar → importar → liberar → iniciar → executar as etapas (passando pelos
+retornos) → instância encerrada como "Finalizado" ou "Cancelado", com os dados do formulário gravados.
 
-Fluxo validado de ponta a ponta: gerar processo → importar → liberar → iniciar → executar todas as etapas →
-instância encerrada como "Finalizado".
+Ainda em desenvolvimento: regras de formulário (mostrar/ocultar, habilitar, obrigatório, preencher, botões e
+scripts), decisões automáticas (gateways com condição), raias por equipe, formulários responsivos e
+atividades de sistema.
 
 ## Instalação
 

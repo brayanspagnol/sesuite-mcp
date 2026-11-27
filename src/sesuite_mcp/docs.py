@@ -1,7 +1,7 @@
 """Documentação em Markdown a partir dos exports (.procx / .seform), sem acessar o SE Suite."""
 from .formats import seform
 
-KINDS = {"1": "Atividade", "5": "Início", "8": "Gateway paralelo", "9": "Decisão",
+KINDS = {"1": "Atividade", "5": "Início", "8": "Gateway paralelo", "9": "Decisão", "22": "Evento de espera",
          "23": "Evento intermediário", "34": "Término", "40": "Link (envio)", "41": "Link (recebimento)"}
 EXECUTORS = {"1": "Equipe", "4": "Iniciador do workflow"}  # só os tipos confirmados em execução
 FIELDS = {seform.TEXT: "Texto", seform.TEXTAREA: "Texto longo", seform.DATE: "Data", seform.SELECT: "Lista",
@@ -39,7 +39,8 @@ def process_markdown(doc: dict) -> str:
                 continue
             seen.add(n["cdstruct"])
             order.append(n)
-            queue += [nodes[f["cdstructto"]] for f in sorted(outgoing.get(n["cdstruct"], []), key=lambda f: f["cdflow"])]
+            queue += sorted((nodes[f["cdstructto"]] for f in outgoing.get(n["cdstruct"], [])),
+                            key=lambda m: int(m.get("nrorder") or 0))
         order += [n for n in nodes.values() if n["cdstruct"] not in seen]
         for i, n in enumerate(order, 1):
             kind = KINDS.get(n["fgtype"], f"Elemento tipo {n['fgtype']}")

@@ -99,7 +99,10 @@ class _Inputs(HTMLParser):
             self._text["value"] += data
 
     def handle_endtag(self, tag):
-        if tag == "textarea":
+        if tag == "textarea" and self._text is not None:
+            # pelo HTML, a quebra de linha logo após <textarea> não faz parte do valor
+            v = self._text["value"]
+            self._text["value"] = v[2:] if v.startswith("\r\n") else v[1:] if v.startswith("\n") else v
             self._text = None
 
 
