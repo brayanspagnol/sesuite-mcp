@@ -80,6 +80,8 @@ class Session:
             kw["channel"] = os.environ.get("SESUITE_BROWSER_CHANNEL", "chrome")
         self._ctx = await self._pw.chromium.launch_persistent_context(str(self.profile_dir), **kw)
         self.page = self._ctx.pages[0] if self._ctx.pages else await self._ctx.new_page()
+        for extra in self._ctx.pages[1:]:  # abas restauradas de uma sessão anterior do perfil do MCP
+            await extra.close()
         await self.page.goto(f"{self.base_url}/softexpert/workspace")
         self._keepalive = asyncio.create_task(self._ping())
 

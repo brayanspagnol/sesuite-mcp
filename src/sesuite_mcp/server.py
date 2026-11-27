@@ -6,7 +6,7 @@ from pathlib import Path
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from . import api, docs, form_builder, process_builder, workflow
+from . import api, docs, form_builder, process_builder, rules, workflow
 from .browser import Session
 from .formats import procx, seform
 
@@ -146,6 +146,26 @@ async def se_import_form(path: str, save_imported_to: str) -> dict:
     data = await api.export_form(s, r["oidrevisionform"], r["oidentity"])
     Path(save_imported_to).expanduser().write_bytes(data)
     return {**r, "saved": save_imported_to}
+
+
+@tool
+async def se_form_rule(form_seform: str, event: str, rule: str, field: str | None = None) -> dict:
+    """Cria ou substitui uma regra de formulário, compilada e salva pelo editor do próprio SE Suite.
+
+    form_seform: o arquivo salvo por se_import_form. event: "carregar" (ao abrir o formulário),
+    "alterar" (quando o campo muda) ou "clique" (botão); para "alterar"/"clique" informe field
+    (rótulo ou identificador da coluna).
+    rule: texto na linguagem de fórmulas do SE. Regras práticas:
+    - termine sempre com RETORNO VERDADEIRO; todo SE precisa de SENAO com alguma instrução, e FIM;
+    - leia campos em variável antes de comparar: v = VALORCAMPO('tabela';'coluna') e depois SE(v = 'x');
+    - não use nomes de função como variável (ex.: hoje); variável usada depois de um SE precisa ser criada antes dele;
+    - ACAO(habilitar; desabilitar; obrigatório; opcional; exibir; ocultar; limpar; recarregar; preencher; valor...)
+      recebe listas de colunas separadas por vírgula; o valor a preencher deve ser uma variável;
+    - datas são preenchidas como texto 'AAAA-MM-DD'.
+    Exemplo: v = VALORCAMPO('chamado';'prioridade') / SE(v = 'Alta') / x = ACAO('';'';'area';'';'';'';'';'';'')
+    / SENAO / x = ACAO('';'';'';'area';'';'';'';'';'') / FIM / RETORNO VERDADEIRO (uma instrução por linha).
+    """
+    return await rules.save_rule(session(), seform.loads(_read(form_seform)), event, rule, field)
 
 
 @tool

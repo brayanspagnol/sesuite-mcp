@@ -35,6 +35,8 @@ SE Suite, inicia o workflow e documenta tudo.
 - **Processos**: etapas com vários botões (avançar, devolver, cancelar), retornos e fins
   "Finalizado" ou "Cancelado".
 - **Publicação**: importa e libera a revisão do processo, deixando pronto para uso.
+- **Regras de formulário**: escreve regras na linguagem de fórmulas do SE (ao carregar, ao alterar campo,
+  clique) e usa o compilador do próprio SE para validar e gravar.
 - **Workflow**: inicia instâncias, lista tarefas, executa etapas e preenche o formulário pelos rótulos dos campos.
 - **Documentação**: transforma qualquer processo ou formulário exportado em Markdown.
 - **Login de verdade**: você entra pelo navegador (SSO e MFA funcionam); o MCP nunca vê senha nem cookie.
@@ -112,6 +114,7 @@ claude mcp add sesuite \
 | `se_login` | Abre o navegador e espera você entrar | — |
 | `se_build_form` | Gera um formulário com layout automático a partir de um formulário-modelo | |
 | `se_import_form` | Importa o formulário e salva o export já criado no SE | ✅ |
+| `se_form_rule` | Cria ou substitui uma regra do formulário (ao carregar, ao alterar campo, clique), compilada pelo próprio SE | ✅ |
 | `se_export_process` | Exporta um processo pelo identificador | ✅ |
 | `se_build_process` | Gera um processo com etapas, botões, retornos e fins Finalizado/Cancelado | |
 | `se_import_process` | Importa um processo (valida antes de enviar) | ✅ |
@@ -177,7 +180,7 @@ atualização do SE Suite pode mudar alguma delas; por isso cada resposta inespe
 - [x] Processos com vários botões, retornos e fins Finalizado/Cancelado
 - [x] Liberação de revisão, início de workflow e execução de etapas
 - [x] Documentação em Markdown
-- [ ] Regras de formulário (mostrar/ocultar, habilitar, obrigatório, preencher, botões e scripts)
+- [x] Regras de formulário (habilitar, desabilitar, obrigatório, preencher, mostrar/ocultar) ao carregar e ao alterar campo
 - [ ] Decisões automáticas (gateway com condição em campo)
 - [ ] Raias por equipe e executores por função
 - [ ] Formulários responsivos
