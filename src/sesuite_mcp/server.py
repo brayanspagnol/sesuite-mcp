@@ -1,9 +1,12 @@
 """Servidor MCP do SoftExpert SE Suite."""
+import functools
+import inspect
 from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
-from . import api, docs, process_builder
+from . import api, docs, process_builder, workflow
 from .browser import Session
 from .formats import procx, seform
 
@@ -25,7 +28,19 @@ def _read(path: str) -> bytes:
     return p.read_bytes()
 
 
-@mcp.tool()
+def tool(fn):
+    """Registra a ferramenta e devolve as falhas conhecidas como mensagem legível para o agente."""
+    @functools.wraps(fn)
+    async def wrapper(*args, **kwargs):
+        try:
+            result = fn(*args, **kwargs)
+            return await result if inspect.isawaitable(result) else result
+        except (RuntimeError, ValueError, FileNotFoundError) as e:  # SEError e NotLoggedIn incluídos
+            raise ToolError(str(e)) from e
+    return mcp.tool()(wrapper)
+
+
+@tool
 async def se_login(timeout_seconds: int = 600) -> str:
     """Abre o navegador do SE Suite e espera o usuário fazer login. Necessário antes das ferramentas online."""
     s = session()
@@ -34,28 +49,19 @@ async def se_login(timeout_seconds: int = 600) -> str:
     return "O login não foi concluído a tempo. Peça ao usuário para entrar na janela aberta e tente de novo."
 
 
-@mcp.tool()
-async def se_export_process(cdproc: int, save_to: str) -> str:
-    """Exporta um processo (código interno cdproc) para um arquivo .procx."""
-    name, data = await api.export_process(session(), cdproc)
+@tool
+async def se_export_process(identifier: str, save_to: str) -> str:
+    """Exporta um processo (pelo identificador, ex.: FL COR-057) para um arquivo .procx."""
+    info = await workflow.process_info(session(), identifier)
+    name, data = await api.export_process(session(), info["cdactivity"])
     dest = Path(save_to).expanduser()
     if dest.is_dir():
         dest = dest / name
     dest.write_bytes(data)
-    P = procx.processes(procx.loads(data))[0]["processData"]["pmactivity"]
-    return f"Exportado {P['idactivity']} - {P['nmactivity']} em {dest}."
+    return f"Exportado {identifier} em {dest}."
 
 
-@mcp.tool()
-async def se_import_process(path: str) -> str:
-    """Importa um .procx no SE Suite. O processo entra em revisão; a revisão precisa ser liberada depois."""
-    data = _read(path)
-    process_builder.validate(procx.loads(data))
-    r = await api.import_process(session(), data, Path(path).name)
-    return f"Import {r['status']}."
-
-
-@mcp.tool()
+@tool
 def se_build_linear_process(template_procx: str, form_seform: str, identifier: str, name: str,
                             steps: list[str], save_to: str) -> str:
     """Gera (sem importar) um processo Início -> etapas -> Término, todas executadas pelo iniciador.
@@ -69,19 +75,57 @@ def se_build_linear_process(template_procx: str, form_seform: str, identifier: s
     return f"Processo {identifier} gerado em {save_to} com {len(steps)} etapa(s). Importe com se_import_process."
 
 
-@mcp.tool()
+@tool
+async def se_import_process(path: str) -> str:
+    """Importa um .procx no SE Suite. O processo entra em revisão; libere com se_release_process."""
+    data = _read(path)
+    process_builder.validate(procx.loads(data))
+    r = await api.import_process(session(), data, Path(path).name)
+    return f"Import {r['status']}."
+
+
+@tool
+async def se_release_process(identifier: str) -> dict:
+    """Libera a revisão do processo (o mesmo que 'Aceitar revisão'), deixando-o pronto para instanciar."""
+    return await workflow.release_process(session(), identifier)
+
+
+@tool
 async def se_start_workflow(process_id: str, title: str) -> dict:
-    """Inicia uma instância de workflow do processo (precisa estar com a revisão liberada)."""
+    """Inicia uma instância de workflow do processo. Devolve o número da instância e a record_key."""
     return await api.start_workflow(session(), process_id, title)
 
 
-@mcp.tool()
+@tool
+async def se_my_tasks() -> list[dict]:
+    """Etapas de workflow pendentes para o usuário logado (record_key e código da etapa)."""
+    return await workflow.my_tasks(session())
+
+
+@tool
+async def se_enabled_steps(record_key: str) -> list[dict]:
+    """Etapas habilitadas de uma instância, com as ações (botões) disponíveis."""
+    return await workflow.enabled_steps(session(), record_key)
+
+
+@tool
+async def se_execute_step(record_key: str, step: str | None = None, action: str = "Avançar",
+                          values: dict[str, str] | None = None) -> dict:
+    """Executa uma etapa habilitada da instância.
+
+    values: campos do formulário da etapa, pelo rótulo exibido (ex.: {"Nome do solicitante": "Ana"}).
+    Campos não informados mantêm o valor atual.
+    """
+    return await workflow.execute_step(session(), record_key, step, action, values)
+
+
+@tool
 def se_document_process(path: str) -> str:
     """Gera a documentação em Markdown de um processo exportado (.procx)."""
     return docs.process_markdown(procx.loads(_read(path)))
 
 
-@mcp.tool()
+@tool
 def se_document_form(path: str) -> str:
     """Gera a documentação em Markdown de um formulário exportado (.seform)."""
     return docs.form_markdown(seform.loads(_read(path)))

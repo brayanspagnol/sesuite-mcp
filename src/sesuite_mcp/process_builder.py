@@ -6,6 +6,7 @@ Requisitos do modelo: uma atividade cujo executor é o iniciador (fgexecutortype
 automática, com formulário vinculado na ação, e um evento de Término.
 """
 import copy
+import re
 
 ACT, START, END = "1", "5", "34"
 EXEC_STARTER = "4"  # executor = iniciador do workflow
@@ -37,7 +38,11 @@ def build_linear(template: dict, identifier: str, name: str, steps: list[str], f
                       and v["cdstruct"] in with_form and v.get("fgautoexecution") in (None, "0", "2")),
                      "atividade executada pelo iniciador, com formulário e sem execução automática")
     start_tpl = _first((v for v in structs.values() if v["fgtype"] == START), "evento de início")
-    end_tpl = _first((v for v in structs.values() if v["fgtype"] == END), "evento de término")
+    # o fim define a situação final da instância; "Cancelar" também é tipo 34, então escolhe pela situação
+    status = {k: v.get("nmrevisionstatus") or "" for k, v in T.get("revisionstatusList", {}).items()}
+    ends = [v for v in structs.values() if v["fgtype"] == END]
+    end_tpl = _first((v for v in ends if re.search(r"finaliz|conclu|encerr", status.get(str(v.get("cdrevisionstatus")), ""), re.I)),
+                     "evento de término com situação de conclusão (Finalizado/Concluído)")
     acl_tpl = [x for x in T["pmstructnotifylistList"] if x["cdstruct"] == act_tpl["cdstruct"]]
     ctrl_tpl = [x for x in T["pmnotifyassocctrlList"] if x["cdstruct"] == act_tpl["cdstruct"]]
     action_tpl = _first((a for a in T["structActionList"] if a["cdstruct"] == act_tpl["cdstruct"]), "ação na atividade-modelo")

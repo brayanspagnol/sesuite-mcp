@@ -25,6 +25,7 @@ def process_markdown(doc: dict) -> str:
             actions.setdefault(a["cdstruct"], []).append(a)
         forms = {k: [x["idform"] + " - " + x["nmform"] for x in v] for k, v in P["formAssocList"].items()}
         lanes = {k: v["nmlane"] for k, v in P["laneList"].items()}
+        status = {k: f"{v.get('idrevisionstatus')} - {v.get('nmrevisionstatus')}" for k, v in P.get("revisionstatusList", {}).items()}
 
         out += [f"# {meta['idactivity']} - {meta['nmactivity']}", ""]
         if meta.get("txactivity"):
@@ -54,6 +55,8 @@ def process_markdown(doc: dict) -> str:
                     dest = _name(nodes[f["cdstructto"]]) if f and f["cdstructto"] in nodes else "?"
                     out.append(f"- Ação **{a['nmaction']}** → {dest}")
             else:
+                if n["fgtype"] == "34" and status.get(str(n.get("cdrevisionstatus"))):
+                    out.append(f"- Situação final da instância: {status[str(n['cdrevisionstatus'])]}")
                 for f in outgoing.get(n["cdstruct"], []):
                     label = f" ({f['nmflow']})" if f.get("nmflow") else ""
                     out.append(f"- Segue para: {_name(nodes[f['cdstructto']])}{label}")

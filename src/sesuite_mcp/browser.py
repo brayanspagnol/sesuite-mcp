@@ -13,7 +13,7 @@ from playwright.async_api import async_playwright
 
 _FETCH = """
 async (a) => {
-  const init = {method: a.method, credentials: 'include', headers: {}};
+  const init = {method: a.method, credentials: 'include', headers: Object.assign({}, a.headers || {})};
   if (a.json !== null) { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(a.json); }
   else if (a.form !== null) { init.body = new URLSearchParams(a.form); }
   else if (a.file !== null) {
@@ -36,6 +36,16 @@ class NotLoggedIn(RuntimeError):
     pass
 
 
+def _profile_holder(profile_dir: Path) -> int | None:
+    """PID do navegador que ainda segura o perfil (Chromium grava SingletonLock -> 'host-pid')."""
+    try:
+        pid = int(os.readlink(profile_dir / "SingletonLock").rsplit("-", 1)[1])
+        os.kill(pid, 0)
+        return pid
+    except (OSError, ValueError, IndexError):
+        return None
+
+
 class Session:
     def __init__(self, base_url: str, profile_dir: str | None = None, executable: str | None = None):
         self.base_url = base_url.rstrip("/")
@@ -53,9 +63,17 @@ class Session:
     async def open(self):
         if self.page and not self.page.is_closed():
             return
+        if self._ctx:  # janela fechada pelo usuário: descarta a anterior e abre de novo
+            await self.close()
         self.profile_dir.mkdir(parents=True, exist_ok=True)
+        holder = _profile_holder(self.profile_dir)
+        if holder:
+            raise RuntimeError(f"o perfil do navegador do MCP já está aberto (processo {holder}); "
+                               "feche a janela do SE Suite aberta anteriormente e tente de novo")
         self._pw = await async_playwright().start()
         kw = {"headless": False, "no_viewport": True}
+        if os.environ.get("SESUITE_DEBUG_PORT"):  # diagnóstico: permite inspecionar a janela pelo DevTools
+            kw["args"] = [f"--remote-debugging-port={int(os.environ['SESUITE_DEBUG_PORT'])}"]
         if self.executable:
             kw["executable_path"] = self.executable
         else:
@@ -63,21 +81,36 @@ class Session:
         self._ctx = await self._pw.chromium.launch_persistent_context(str(self.profile_dir), **kw)
         self.page = self._ctx.pages[0] if self._ctx.pages else await self._ctx.new_page()
         await self.page.goto(f"{self.base_url}/softexpert/workspace")
+        self._keepalive = asyncio.create_task(self._ping())
+
+    async def _ping(self, every: float = 300):
+        """Mantém a sessão viva como a interface faz; sem isso o SE desloga por inatividade."""
+        while self.page and not self.page.is_closed():
+            await asyncio.sleep(every)
+            try:
+                await self.request("POST", "/softexpert/ping")
+            except Exception:  # navegador fechado ou página navegando; a próxima volta tenta de novo
+                pass
 
     async def close(self):
-        if self._ctx:
-            await self._ctx.close()
-        if self._pw:
-            await self._pw.stop()
+        if getattr(self, "_keepalive", None):
+            self._keepalive.cancel()
+        for closer in (self._ctx and self._ctx.close, self._pw and self._pw.stop):
+            if closer:
+                try:
+                    await closer()
+                except Exception:  # navegador já encerrado
+                    pass
         self._pw = self._ctx = self.page = None
 
-    async def request(self, method: str, path: str, *, json=None, form=None, file=None, binary=False) -> dict:
+    async def request(self, method: str, path: str, *, json=None, form=None, file=None, binary=False,
+                      headers: dict | None = None) -> dict:
         """file: (campo, nome, bytes). Retorna {status, body, disposition}; body em base64 se binary."""
         if not self.page or self.page.is_closed():
             raise NotLoggedIn("navegador do SE Suite não está aberto: use se_login")
         f = None if file is None else {"field": file[0], "name": file[1], "b64": base64.b64encode(file[2]).decode()}
         return await self.page.evaluate(_FETCH, {"method": method, "path": path, "json": json, "form": form,
-                                                 "file": f, "binary": binary})
+                                                 "file": f, "binary": binary, "headers": headers})
 
     async def logged_in(self) -> bool:
         r = await self.request("GET", "/softexpert/rest-read/v1/process/import/check")
@@ -89,6 +122,7 @@ class Session:
         deadline = loop.time() + timeout
         while loop.time() < deadline:
             try:
+                await self.open()
                 if await self.logged_in():
                     return True
             except Exception:  # página ainda navegando durante o login
