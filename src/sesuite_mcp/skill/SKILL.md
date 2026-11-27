@@ -76,6 +76,12 @@ Cuidados:
 
 ## 4. Processo (`se_build_process`)
 
+O desenho segue os processos grandes do SE: raias **verticais** (uma por executor, na ordem em que aparecem),
+etapas descendo dentro da raia e seguindo na mesma linha quando mudam de raia, fluxos ortogonais, e
+**Cancelar** e **retornos** (Devolver, Reabrir) por pares de links "(enviar)" → "(receber)", com uma raia
+**Cancelamento** no fim. Liste as etapas na ordem do caminho feliz: retorno é qualquer destino que aparece antes.
+Confira com `se_preview_process` antes de importar.
+
 - Etapas com botões (`actions`), destinos `@finalizado` / `@cancelado` e retornos.
 - `"skip_required": true` em **Devolver** e **Cancelar** (não cobram campos obrigatórios).
 - Decisões automáticas (`decision`) pelo valor dos campos; o último ramo, sem `when`, é o padrão.

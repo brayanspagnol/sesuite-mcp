@@ -11,7 +11,7 @@ import re
 
 from .formats import seform
 
-ACT, START, END, XOR = "1", "5", "34", "9"
+ACT, START, END, XOR, LINK_SEND, LINK_RECV = "1", "5", "34", "9", "40", "41"
 EXEC_STARTER, EXEC_TEAM = "4", "1"  # executor = iniciador do workflow | equipe
 FINISHED, CANCELED = "@finalizado", "@cancelado"
 _END_STATUS = {FINISHED: r"finaliz|conclu|encerr", CANCELED: r"cancel"}
@@ -253,39 +253,31 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
             lanes[key] = {**copy.deepcopy(lane_tpl), "cdlane": nid(),
                           "nmlane": {"iniciador": "Iniciador", "gestor": "Gestor do iniciador"}.get(key) or teams[key]["nmteam"]}
         lane_of[s["name"]] = key
-    height = 300
     lx, ly = map(float, lane_tpl["nmpositionxpdl"].split(","))
-    for i, lane in enumerate(lanes.values()):
-        lane["nmpositionxpdl"] = f"{lx},{ly + i * height}"
-    lane_y = {k: ly + i * height + height / 2 for i, k in enumerate(lanes)}
+    link_tpl = {t: next((v for v in structs.values() if v["fgtype"] == t), None) for t in (LINK_SEND, LINK_RECV)}
 
-    x = lx + 60.0
+    def node_from(tpl, **kw):
+        n = copy.deepcopy(tpl)
+        n.update(cdstruct=nid(), **kw)
+        return n
 
-    def place(s, lane_key, w, h, dy=0.0):
-        nonlocal x
-        s.update(cdstruct=nid(), cdlane=lanes[lane_key]["cdlane"], nmpositionxpdl=f"{x},{lane_y[lane_key] - h / 2 + dy}",
-                 nmsize=f"{int(w)},{int(h)}")
-        x += w + 70
-        return s
-
-    first_lane = lane_of[names[0]]
-    start = place(copy.deepcopy(start_tpl), first_lane, 50, 50)
-    nodes, activities, gen, acts, gws = {}, {}, {}, [], []
-    lane_key = first_lane
+    # nós (a posição vem depois, no desenho)
+    start = node_from(start_tpl)
+    nodes, activities, gen, acts, gws, node_lane = {}, {}, {}, [], [], {}
+    prev_lane = lane_of[names[0]]
     for s, _ in plan:
         step = s["name"]
         if "decision" in s:  # decisão fica na raia da etapa anterior
-            g = place(copy.deepcopy(gw_tpl), lane_key, 56, 56)
-            g.update(idstruct=step, fgexecutortype=EXEC_STARTER, cdteam=None, cdrole=None)
-            nodes[step] = g
+            g = node_from(gw_tpl, idstruct=step, fgexecutortype=EXEC_STARTER, cdteam=None, cdrole=None)
+            nodes[step], node_lane[step] = g, prev_lane
             gws.append(g)
             continue
-        lane_key = lane_of[step]
-        a = place(copy.deepcopy(act_tpl), lane_key, 130, 80)
+        prev_lane = lane_of[step]
+        team = teams.get(prev_lane)
+        a = node_from(act_tpl)
         cdact, cdgen = nid(), nid()
-        team = teams.get(lane_key)
         a.update(nmactivity=step, cdactivity=cdact, idstruct=step, idactivity=step,
-                 fgexecutortype=EXEC_TEAM if team else EXEC_MANAGER if lane_key == "gestor" else EXEC_STARTER,
+                 fgexecutortype=EXEC_TEAM if team else EXEC_MANAGER if prev_lane == "gestor" else EXEC_STARTER,
                  cdteam=team["cdteam"] if team else None, cdformulaexecutor=None,
                  cdrole=None, fgnotification="2", cdobjectassocgroup=None, cdassoc=None, cdmapping=None)
         ex = s.get("executor")
@@ -299,51 +291,154 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
         activities[cdact] = {**copy.deepcopy(act_rec_tpl), "cdactivity": cdact, "idactivity": step,
                              "nmactivity": step, "cdgenactivity": cdgen}
         gen[cdgen] = {**copy.deepcopy(T["gnActivityList"][act_rec_tpl["cdgenactivity"]]), "cdgenactivity": cdgen}
-        nodes[step] = a
+        nodes[step], node_lane[step] = a, prev_lane
         acts.append(a)
-    end_x = x
-    for j, k in enumerate(sorted(end_tpls)):  # fins empilhados na mesma coluna, na raia da última etapa
-        x = end_x
-        nodes[k] = place(copy.deepcopy(end_tpls[k]), lane_key, 50, 50, (j - (len(end_tpls) - 1) / 2) * 120)
-    for lane in lanes.values():
-        lane["nmsize"] = f"{int(x - lx)},{height}"
 
-    order = [start, *[nodes[s["name"]] for s, _ in plan], *[nodes[k] for k in sorted(end_tpls)]]
-    for i, n in enumerate(order):  # o motor exige início = 0 e primeira atividade = 1
-        n.update(nrorder=str(i), nrstruct=str(i + 1))
+    # ligações: retornos (destino anterior) e cancelamentos vão por par de links, como nos processos reais
+    index = {n: i for i, n in enumerate(names)}
+    edges = []  # (origem, destino, ação ou ramo, é decisão)
+    for s, outs in plan:
+        for o in outs:
+            edges.append((s["name"], o["to"], o, "decision" in s))
+    jump = lambda src, dst: dst == CANCELED or (dst in index and index[dst] <= index[src])
+    use_links = all(link_tpl.values())
+    if any(dst == CANCELED for _, dst, _, _ in edges):
+        lanes["cancelamento"] = {**copy.deepcopy(lane_tpl), "cdlane": nid(), "nmlane": "Cancelamento"}
+    ends = {}
+    for k in sorted(end_tpls):
+        src = next(src for src, dst, _, _ in edges if dst == k)
+        ends[k] = node_from(end_tpls[k])
+        node_lane[k] = "cancelamento" if k == CANCELED else node_lane[src]
+        nodes[k] = ends[k]
 
-    flows, actions, actforms, formassoc, action_formulas = {}, [], [], {}, {}
-    optional = _optional_formula(form_doc)
+    # linhas: desce dentro da raia; ao mudar de raia, segue na mesma linha
+    row, used = {}, set()
 
-    def link(a, b, **extra):
-        ax, ay = map(float, a["nmpositionxpdl"].split(","))
-        aw, ah = map(float, a["nmsize"].split(","))
-        bx, by = map(float, b["nmpositionxpdl"].split(","))
-        bw, bh = map(float, b["nmsize"].split(","))
-        back = bx < ax  # fluxo de retorno: sai e entra por cima para não cruzar os de ida
-        pts = (f"{ax + aw / 2},{ay};{bx + bw / 2},{by}" if back else f"{ax + aw},{ay + ah / 2};{bx},{by + bh / 2}")
+    def put(name, r):
+        while (node_lane[name], r) in used:
+            r += 1
+        used.add((node_lane[name], r))
+        row[name] = r
+
+    put(names[0], 0)
+    for item in [*names[1:], *[k for k in ends if k != CANCELED]]:
+        preds = [src for src, dst, _, _ in edges if dst == item and src in row and not jump(src, dst)]
+        put(item, max((row[p] + (node_lane[p] == node_lane[item]) for p in preds), default=max(row.values()) + 1))
+    if CANCELED in ends:
+        row["@receber"] = 0
+        put(CANCELED, 1)
+
+    order_lanes = list(lanes)
+    lane_w = {k: 220 if k == "cancelamento" else 300 for k in order_lanes}
+    lane_x, x = {}, lx
+    for k in order_lanes:
+        lane_x[k], x = x, x + lane_w[k]
+    ROW_H, TOP, AW, AH, EV = 170, ly + 110, 130, 80, 40  # espaço no topo para o link de retorno da primeira linha
+    total_h = TOP - ly + (max(row.values()) + 1) * ROW_H + 60
+
+    def center(item):
+        k = node_lane[item]
+        return lane_x[k] + lane_w[k] / 2, TOP + row[item] * ROW_H + AH / 2
+
+    def box(n, cx, cy, w, h, lane_key):
+        n.update(cdlane=lanes[lane_key]["cdlane"], nmpositionxpdl=f"{cx - w / 2},{cy - h / 2}", nmsize=f"{int(w)},{int(h)}")
+
+    for item, n in nodes.items():
+        cx, cy = center(item)
+        w, h = (AW, AH) if n["fgtype"] == ACT else (EV, EV)
+        box(n, cx, cy, w, h, node_lane[item])
+    fx, fy = center(names[0])
+    box(start, fx - AW / 2 - 50, fy, EV, EV, node_lane[names[0]])  # início à esquerda da primeira etapa
+    for k, lane in lanes.items():
+        lane.update(nmpositionxpdl=f"{lane_x[k]},{ly}", nmsize=f"{int(lane_w[k])},{int(total_h)}",
+                    idsizetitle=f"{int(lane_w[k])},45")  # título da raia na largura dela
+
+    geo = lambda n: tuple(map(float, n["nmpositionxpdl"].split(","))) + tuple(map(float, n["nmsize"].split(",")))
+
+    def route(a, b):
+        """Fluxo ortogonal: desce na mesma raia, anda na horizontal na mesma linha, ou sai pelo lado e desce."""
+        ax, ay, aw, ah = geo(a)
+        bx, by, bw, bh = geo(b)
+        acx, acy, bcx, bcy = ax + aw / 2, ay + ah / 2, bx + bw / 2, by + bh / 2
+        if abs(acx - bcx) < 1:
+            return [(acx, ay + ah), (bcx, by)] if bcy > acy else [(acx, ay), (bcx, by + bh)]
+        side = ax + aw if bcx > acx else ax
+        if abs(acy - bcy) < 1:
+            return [(side, acy), (bx if bcx > acx else bx + bw, bcy)]
+        return [(side, acy), (bcx, acy), (bcx, by if bcy > acy else by + bh)]
+
+    flows = {}
+
+    def link(a, b, pts=None, **extra):
+        pts = pts or route(a, b)
         f = {**copy.deepcopy(flow_tpl), "cdflow": nid(), "cdstructfrom": a["cdstruct"], "cdstructto": b["cdstruct"],
              "cdflowtemp": None, "cdgatewaystruct": None, "cdgatewayflowout": None, "cdformula": None,
-             "fgdefaultflow": None, "idflow": None, "nmpositionxpdl": pts, **extra}
+             "fgdefaultflow": None, "idflow": None, "fghidden": "2",
+             "nmpositionxpdl": ";".join(f"{px:.0f},{py:.0f}" for px, py in pts), **extra}
         flows[f["cdflow"]] = f
         return f
 
+    links, receivers, sends = [], {}, {}
+
+    def link_node(kind, label, lane_key, cx, cy):
+        team = teams.get(lane_key)
+        n = node_from(link_tpl[kind], idstruct=label, fgexecutortype=EXEC_TEAM if team else EXEC_STARTER,
+                      cdteam=team["cdteam"] if team else None, cdrole=None)
+        box(n, cx, cy, EV, EV, lane_key)
+        links.append(n)
+        return n
+
+    def receiver(dst):
+        """Link de recebimento: um por destino (acima da etapa de retorno; na raia Cancelamento, para cancelar)."""
+        if dst not in receivers:
+            if dst == CANCELED:
+                cx, _ = center(CANCELED)
+                r = link_node(LINK_RECV, "Cancelar (receber)", "cancelamento", cx, TOP + AH / 2)
+                link(r, nodes[CANCELED])
+            else:
+                cx, cy = center(dst)
+                r = link_node(LINK_RECV, "Retorno (receber)", node_lane[dst], cx - 40, cy - AH / 2 - 45)
+                bx, by, bw, bh = geo(nodes[dst])
+                link(r, nodes[dst], [(cx - 40, cy - AH / 2 - 25), (cx - 40, by)])
+            receivers[dst] = r
+        return receivers[dst]
+
+    def connect(src, dst, label, **extra):
+        """Fluxo de src para dst; retorno e cancelamento saem por um link ao lado da etapa de origem."""
+        if not (use_links and jump(src, dst)):
+            return link(nodes[src], nodes[dst], **extra)
+        k = sends.setdefault(src, 0)
+        sends[src] += 1
+        sx, sy, sw, sh = geo(nodes[src])
+        cy = sy + sh / 2 - 30 + 75 * k  # links empilhados à direita, com espaço para o rótulo
+        short = label if len(label) <= 14 else label.split()[0]
+        snd = link_node(LINK_SEND, f"{short} (enviar)", node_lane[src], sx + sw + 25 + EV / 2, cy)
+        link(snd, receiver(dst), [(sx + sw + 25 + EV, cy), (sx + sw + 65, cy)], fghidden="1")  # ligação invisível
+        return link(nodes[src], snd, [(sx + sw, cy), (sx + sw + 25, cy)], **extra)
+
+    order = [start, *[nodes[s["name"]] for s, _ in plan]]
+    for i, n in enumerate(order):  # o motor exige início = 0 e primeira atividade = 1
+        n.update(nrorder=str(i), nrstruct=str(i + 1))
+
+    actions, actforms, formassoc, action_formulas = [], [], {}, {}
+    optional = _optional_formula(form_doc)
     link(start, nodes[names[0]])
     for s, outs in plan:
         a = nodes[s["name"]]
         if "decision" in s:
-            for b in outs:
-                if "when" not in b:
-                    link(a, nodes[b["to"]], fgdefaultflow="1", idflow=b.get("name"))
+            for br in outs:
+                if "when" not in br:
+                    connect(s["name"], br["to"], br.get("name") or "Padrão", fgdefaultflow="1", idflow=br.get("name"))
                     continue
-                text, code = cond.formula(b["when"])
+                text, code = cond.formula(br["when"])
                 cd = nid()
                 formulas[cd] = {**copy.deepcopy(formula_tpl), "cdformula": cd, "cdproc": T.get("cdproc"),
                                 "cdprod": "39", "txformula": text, "txcompiled": code}
-                link(a, nodes[b["to"]], cdformula=cd, fgdefaultflow="0", idflow=b.get("name") or b["to"])
+                connect(s["name"], br["to"], br.get("name") or br["to"], cdformula=cd, fgdefaultflow="0",
+                        idflow=br.get("name") or br["to"])
             continue
         for n, act in enumerate(outs, 1):
-            f = link(a, nodes[act["to"]])
+            f = connect(s["name"], act["to"], act["name"])
             actions.append({**copy.deepcopy(action_tpl), "cdstruct": a["cdstruct"], "cdtargetflow": f["cdflow"],
                             "cdaction": str(n), "nrorder": str(n), "nmaction": act["name"]})
             action_rule = None
@@ -356,13 +451,15 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
                              "idform": form["idform"], "oidform": form["oidform"],
                              "oidrevisionform": form["revisionformoid"], "entid": form["entid"]})
         formassoc[a["cdstruct"]] = [{**copy.deepcopy(formassoc_tpl), **form}]
+    for i, n in enumerate([*links, *ends.values()], len(order)):
+        n.update(nrorder=str(i), nrstruct=str(i + 1))
 
     process_gen = T["processData"]["pmactivity"].get("cdgenactivity")
     P.update(
         laneList={lane["cdlane"]: lane for lane in lanes.values()},
         itemList={s["cdstruct"]: s for s in [*acts, *gws]},
         eventList={start["cdstruct"]: start},
-        elmStructList={nodes[k]["cdstruct"]: nodes[k] for k in end_tpls},
+        elmStructList={n["cdstruct"]: n for n in [*links, *ends.values()]},
         sequenceFlowList=flows, structActionList=actions, structActionFormList=actforms, formAssocList=formassoc,
         activityList=activities,
         gnActivityList={**gen, **{k: v for k, v in T["gnActivityList"].items() if k == process_gen}},

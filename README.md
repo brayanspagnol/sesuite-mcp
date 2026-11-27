@@ -35,7 +35,8 @@ SE Suite, inicia o workflow e documenta tudo.
   importar e atualização do layout no mesmo formulário. Veja [docs/DESIGN.md](docs/DESIGN.md).
 - **Processos**: etapas com vários botões (avançar, devolver, cancelar), retornos, decisões automáticas
   pelo valor dos campos, raias por equipe, executor escolhido no formulário e fins "Finalizado" ou
-  "Cancelado". Reimportar o mesmo identificador gera uma nova revisão do mesmo processo.
+  "Cancelado", desenhados no padrão dos processos do SE (raias verticais, fluxos ortogonais, links para
+  cancelar e devolver). Reimportar o mesmo identificador gera uma nova revisão do mesmo processo.
 - **Guia do agente**: o servidor traz instruções, o prompt `planejar_processo` e os recursos `sesuite://guia`,
   `sesuite://regras` e `sesuite://design`, que levam o agente do pedido ao processo testado. No Claude Code o
   mesmo guia funciona como skill (veja abaixo).
@@ -130,6 +131,7 @@ Em outros clientes MCP, use o prompt `planejar_processo` ou o recurso `sesuite:/
 | `se_login` | Abre o navegador e espera você entrar | — |
 | `se_build_form` | Gera um formulário no padrão visual do SE (texto, número, texto longo, data, hora, caixa de seleção, opções, botão, nota, subgrupo) | |
 | `se_preview_form` | Desenha o layout de um `.seform` em HTML, sem acessar o SE | |
+| `se_preview_process` | Desenha um `.procx` (raias, etapas, decisões, links, fluxos) em HTML, sem acessar o SE | |
 | `se_update_form_layout` | Aplica um layout novo ao mesmo formulário, pelo designer do SE | ✅ |
 | `se_import_form` | Importa o formulário e salva o export já criado no SE | ✅ |
 | `se_form_rules` | Cria as regras do formulário a partir de uma descrição declarativa | ✅ |

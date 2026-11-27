@@ -73,7 +73,9 @@ async def se_export_process(identifier: str, save_to: str) -> str:
 @tool
 def se_build_process(template_procx: str, form_seform: str, identifier: str, name: str,
                      steps: list[dict | str], save_to: str) -> str:
-    """Gera (sem importar) um processo com etapas, botões, decisões automáticas e uma raia por executor.
+    """Gera (sem importar) um processo no padrão visual dos processos do SE: raias verticais (uma por executor),
+    etapas descendo nas raias, fluxos ortogonais, e "Cancelar"/retornos por pares de links (enviar/receber) com uma
+    raia "Cancelamento" — sem linhas atravessando o diagrama. Confira com se_preview_process antes de importar.
 
     steps: lista de etapas. Cada uma pode ser só o nome (botão "Avançar" para a próxima) ou
     {"name": "Triagem", "executor": {"team": "<identificador da equipe>", "name": "Equipe TI"},
@@ -175,6 +177,14 @@ def se_preview_form(path: str, save_to: str) -> str:
     o SE. Use para revisar o layout de um formulário gerado ou exportado antes de importar ou atualizar."""
     Path(save_to).expanduser().write_text(preview.form_html(seform.loads(_read(path))), encoding="utf-8")
     return f"Prévia salva em {save_to}."
+
+
+@tool
+def se_preview_process(path: str, save_to: str) -> str:
+    """Desenha um processo (.procx gerado ou exportado) em HTML/SVG: raias, etapas, decisões, links e fluxos nas
+    posições gravadas, sem acessar o SE. Use para revisar o desenho antes de importar."""
+    Path(save_to).expanduser().write_text(preview.process_html(procx.loads(_read(path))), encoding="utf-8")
+    return f"Desenho salvo em {save_to}."
 
 
 @tool
