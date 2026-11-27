@@ -19,6 +19,8 @@ MARK = "8a7c00e240f03d4c0140f482c1d55bd2_"  # prefixo dos marcadores de campo us
 # códigos dos termos da linguagem de fórmulas, como o export grava
 SE, SENAO, FIM, RETORNO, VERDADEIRO, FALSO, VALORCAMPO, E, OU = (
     "$207439", "$207440", "$207406", "$207452", "$207450", "$207404", "$208037", "$202379", "$202377")
+ALTERAREXECUTOR = "$314256"  # op.changeExecutor(idActivity, 3, <matrícula>, '') nas fórmulas de executor da atividade
+EXEC_MANAGER = "13"  # executor = gestor do iniciador (visto em processo real; não testado em execução)
 
 
 class TemplateError(ValueError):
@@ -55,25 +57,38 @@ class _Condition:
     def mark(self, key) -> str:
         return self.marks.setdefault(key, f"{MARK}{len(self.marks) + 1}")
 
+    def _read(self, name: str, reads: dict, tx: list, js: list) -> str:
+        """Variável com o valor do campo (lido uma vez por fórmula); registra os marcadores do export."""
+        col = name if name in self.attrs else self.labels.get(name)
+        if not col:
+            raise ValueError(f"campo '{name}' não existe no formulário")
+        if col not in reads:
+            ent = self.mark(("entity", self.table))
+            att = self.mark(("attr", col))
+            a = self.attrs[col]
+            self.relations["entity"][self.table] = ent
+            self.relations["entityattrib"][a["oidattrmodel"]] = {
+                "idname": col, "oid": a["oidattrmodel"], "entity": self.table, "key": att}
+            v = f"c{len(reads) + 1}"
+            reads[col] = v
+            tx.append(f"{v} = {VALORCAMPO}('{ent}';'{att}')")
+            js.append(f"_se{v} = String(op.getNmFieldEntityValue(oid,'{ent}','{att}') ) ;")
+        return reads[col]
+
+    def executor_formula(self, field: str) -> tuple[str, str]:
+        """Fórmula de executor (como no ALTERAREXECUTOR dos processos reais): a etapa vai para o usuário cuja
+        matrícula está no campo (login não funciona); se o campo estiver vazio, fica com o executor da etapa."""
+        reads, tx, js = {}, [], []
+        v = self._read(field, reads, tx, js)
+        text = "\r\n".join([*tx, "", f"{SE}({v} <> '')", f"     x = {ALTERAREXECUTOR}(3;{v};'')", SENAO, "     x = 0", FIM,
+                             "", f"{RETORNO} {VERDADEIRO}"])
+        code = " ".join([*js, f"if ( _se{v} != '' && _se{v} != 'null' )  {{ _sex = Boolean(op.changeExecutor(idActivity,3,_se{v},'') ) ; }}"
+                              f" else {{ _sex = 0 ; }} ; return true ;"])
+        return text, code
+
     def formula(self, cond: dict) -> tuple[str, str]:
         reads, tx, js = {}, [], []
-
-        def column(name):
-            col = name if name in self.attrs else self.labels.get(name)
-            if not col:
-                raise ValueError(f"decisão: campo '{name}' não existe no formulário")
-            if col not in reads:
-                ent = self.mark(("entity", self.table))
-                att = self.mark(("attr", col))
-                a = self.attrs[col]
-                self.relations["entity"][self.table] = ent
-                self.relations["entityattrib"][a["oidattrmodel"]] = {
-                    "idname": col, "oid": a["oidattrmodel"], "entity": self.table, "key": att}
-                v = f"c{len(reads) + 1}"
-                reads[col] = v
-                tx.append(f"{v} = {VALORCAMPO}('{ent}';'{att}')")
-                js.append(f"_se{v} = String(op.getNmFieldEntityValue(oid,'{ent}','{att}') ) ;")
-            return reads[col]
+        column = lambda name: self._read(name, reads, tx, js)
 
         def expr(c) -> tuple[str, str]:
             if "all" in c or "any" in c:
@@ -153,6 +168,10 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
     "Avançar" para o próximo item da lista (ou "@finalizado", se for o último). Executor padrão: o iniciador.
     Decisão: roteia sozinha pelo valor dos campos; o último ramo, sem "when", é o caminho padrão.
     O identificador de cada etapa no SE é o próprio nome (é o que ATIVIDADE('Identificador') devolve nas regras do formulário).
+    Executor: "iniciador" (padrão), {"team": "<equipe>", "name": ...}, "gestor" (gestor do iniciador; não testado
+    em execução) ou {"field": "<campo com a MATRÍCULA do usuário>", "fallback": "iniciador" | {"team": ...}}:
+    a etapa vai para o usuário cuja matrícula está no campo (preencha com a regra {"from": "usuario_matricula"});
+    com o campo vazio, fica com o fallback.
     """
     form = seform.form_refs(form_doc)
     if not steps:
@@ -213,20 +232,26 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
     seq = iter(range(900001, 999999))
     nid = lambda: str(next(seq))
 
+    formulas, cond = {}, _Condition(form_doc)  # fórmulas do processo (decisões e executores) e seus marcadores
+
     # raias: uma por executor, na ordem em que aparecem
     teams, lanes, lane_of = {}, {}, {}
     for s, _ in plan:
         ex = s.get("executor") or "iniciador"
-        if ex != "iniciador" and not (isinstance(ex, dict) and ex.get("team")):
-            raise ValueError(f"etapa '{s['name']}': executor deve ser 'iniciador' ou {{'team': '<identificador da equipe>'}}")
-        key = "iniciador" if ex == "iniciador" else ex["team"]
-        if key != "iniciador" and key not in teams:
+        if isinstance(ex, dict) and ex.get("field"):  # quem executa vem do formulário; a reserva é a raia
+            ex = ex.get("fallback") or "iniciador"
+        if ex not in ("iniciador", "gestor") and not (isinstance(ex, dict) and ex.get("team")):
+            raise ValueError(f"etapa '{s['name']}': executor deve ser 'iniciador', 'gestor', {{'team': '<equipe>'}} "
+                             f"ou {{'field': '<campo com o login>', 'fallback': ...}}")
+        key = ex if ex in ("iniciador", "gestor") else ex["team"]
+        if key not in ("iniciador", "gestor") and key not in teams:
             if team_tpl is None:
                 raise TemplateError("o processo-modelo não tem equipe para servir de modelo")
             teams[key] = {**copy.deepcopy(team_tpl), "cdteam": nid(), "idteam": key, "nmteam": ex.get("name") or key,
                           "oidpermission": None, "cdmapping": None}
         if key not in lanes:
-            lanes[key] = {**copy.deepcopy(lane_tpl), "cdlane": nid(), "nmlane": "Iniciador" if key == "iniciador" else teams[key]["nmteam"]}
+            lanes[key] = {**copy.deepcopy(lane_tpl), "cdlane": nid(),
+                          "nmlane": {"iniciador": "Iniciador", "gestor": "Gestor do iniciador"}.get(key) or teams[key]["nmteam"]}
         lane_of[s["name"]] = key
     height = 300
     lx, ly = map(float, lane_tpl["nmpositionxpdl"].split(","))
@@ -260,8 +285,17 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
         cdact, cdgen = nid(), nid()
         team = teams.get(lane_key)
         a.update(nmactivity=step, cdactivity=cdact, idstruct=step, idactivity=step,
-                 fgexecutortype=EXEC_TEAM if team else EXEC_STARTER, cdteam=team["cdteam"] if team else None,
+                 fgexecutortype=EXEC_TEAM if team else EXEC_MANAGER if lane_key == "gestor" else EXEC_STARTER,
+                 cdteam=team["cdteam"] if team else None, cdformulaexecutor=None,
                  cdrole=None, fgnotification="2", cdobjectassocgroup=None, cdassoc=None, cdmapping=None)
+        ex = s.get("executor")
+        if isinstance(ex, dict) and ex.get("field"):
+            text, code = cond.executor_formula(ex["field"])
+            a["cdformulaexecutor"] = cd = nid()
+            a["fgdynamicexecutor"] = "3"  # executor definido pela fórmula (sem isso o SE ignora a fórmula)
+            a["fgvalueattribexec"] = "1"
+            formulas[cd] = {**copy.deepcopy(formula_tpl), "cdformula": cd, "cdproc": T.get("cdproc"),
+                            "cdprod": "39", "txformula": text, "txcompiled": code}
         activities[cdact] = {**copy.deepcopy(act_rec_tpl), "cdactivity": cdact, "idactivity": step,
                              "nmactivity": step, "cdgenactivity": cdgen}
         gen[cdgen] = {**copy.deepcopy(T["gnActivityList"][act_rec_tpl["cdgenactivity"]]), "cdgenactivity": cdgen}
@@ -278,9 +312,8 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
     for i, n in enumerate(order):  # o motor exige início = 0 e primeira atividade = 1
         n.update(nrorder=str(i), nrstruct=str(i + 1))
 
-    flows, actions, actforms, formassoc, formulas, action_formulas = {}, [], [], {}, {}, {}
+    flows, actions, actforms, formassoc, action_formulas = {}, [], [], {}, {}
     optional = _optional_formula(form_doc)
-    cond = _Condition(form_doc)
 
     def link(a, b, **extra):
         ax, ay = map(float, a["nmpositionxpdl"].split(","))

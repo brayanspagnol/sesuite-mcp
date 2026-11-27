@@ -39,21 +39,24 @@ async def release_process(s: Session, identifier: str) -> dict:
     """Libera a revisão vigente do processo (o mesmo que 'Aceitar revisão' na tela)."""
     info = await process_info(s, identifier)
     pre = await legacy_prefix(s)
-    cd, rev = str(info["cdactivity"]), str(info["cdrevision"])
-    # abrir a tela do processo registra o contexto que a liberação usa no servidor
+    cd = str(info["cdactivity"])
+    # abrir a tela do processo (sem revisão) registra o contexto da liberação e mostra a revisão mais nova,
+    # que é a em andamento quando o processo foi reimportado
     page = await s.request("POST", f"{pre}pmapping/pm_activity_ribbon/activity_main_frame.php",
-                           form={"action": "2", "cdactivity": cd, "cdacttype": "6", "cdrev": rev, "fgtype": "1", "visins": "1"})
+                           form={"action": "2", "cdactivity": cd, "cdacttype": "6", "cdrev": "", "fgtype": "1", "visins": "1"})
+    rev_m = re.search(r"var cdrevision = '(\d+)'", page["body"])
+    rev = rev_m.group(1) if rev_m else str(info["cdrevision"])
     m = re.search(r"id = 'formSave'[^>]*action = '([^']*)'", page["body"].replace("\\'", "'"))
     if not m:
         raise SEError("tela do processo não trouxe o formulário de liberação (sem permissão ou revisão já liberada?)")
-    rev_info = {"approuve": "1", "cdrevision": info["cdrevision"], "cdmemberindex": -1,
+    rev_info = {"approuve": "1", "cdrevision": int(rev), "cdmemberindex": -1,
                 "specificactionsid": "ProcessSpecificActions", "cdchecklist": None, "cdfield": cd,
                 "isApproved": True, "time": datetime.now().strftime("%H:%M:%S")}
     url = f"{pre}pmapping/pm_activity_ribbon/{html.unescape(m.group(1))}&fgtype=1_1&type=2&executeRevisionOnly=1"
     r = await s.request("POST", url, form={"executeRevInfo": json.dumps(rev_info)})
     if r["status"] != 200:
         raise SEError(f"liberação recusada: HTTP {r['status']}")
-    return {"process": identifier, "cdproc": info["cdactivity"], "revision": info["cdrevision"]}
+    return {"process": identifier, "cdproc": info["cdactivity"], "revision": int(rev)}
 
 
 async def enabled_steps(s: Session, record_key: str) -> list[dict]:

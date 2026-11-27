@@ -11,7 +11,15 @@ from . import rules as formrules
 from .browser import Session
 from .formats import procx, seform
 
-mcp = MCPServer("sesuite")
+GUIDE = Path(__file__).parent / "skill" / "SKILL.md"
+DOCS = Path(__file__).resolve().parents[2] / "docs"  # presente quando roda a partir do repositório
+mcp = MCPServer("sesuite", instructions=(
+    "Servidor para criar formulários, regras, processos e workflows no SoftExpert SE Suite. Antes de criar algo, "
+    "leia o guia (prompt planejar_processo ou recurso sesuite://guia). Ordem: se_login, se_build_form, "
+    "se_preview_form, se_import_form, se_form_rules, se_build_process, se_import_process, se_release_process, "
+    "testes com se_start_workflow e se_execute_step. Use um único formulário e um único processo de teste e "
+    "atualize no lugar (se_update_form_layout; reimportar o processo cria nova revisão). Confirme com o usuário "
+    "antes de criar tarefas para equipes reais."))
 _session: Session | None = None
 
 
@@ -77,6 +85,9 @@ def se_build_process(template_procx: str, form_seform: str, identifier: str, nam
      "to": "Atendimento urgente"}, {"name": "Não", "to": "Atendimento normal"}]} (o último ramo, sem "when",
     é o caminho padrão; condições como em se_form_rules: equals, not_equals, in, not_in, empty, checked, all, any).
     Destinos: nome de outra etapa ou decisão, "@finalizado" ou "@cancelado". Executor padrão: o iniciador.
+    Executor definido no formulário: {"field": "<campo com a matrícula>", "fallback": {"team": "<equipe>"}} — a
+    etapa vai para quem tem aquela matrícula; campo vazio, para o fallback. "gestor" = gestor do iniciador.
+    Reimportar o mesmo identificador cria uma nova revisão do mesmo processo (libere com se_release_process).
     O identificador de cada etapa é o próprio nome (use-o em {"step": ...} nas regras do formulário).
     template_procx: processo exportado do próprio ambiente, usado como modelo.
     form_seform: formulário já criado no SE (o arquivo salvo por se_import_form).
@@ -204,7 +215,7 @@ async def se_form_rules(form_seform: str, rules: list[dict], dry_run: bool = Fal
     (etapa atual do workflow = nome da etapa criada por se_build_process); {"all": [...]} e {"any": [...]}.
     Ações: "enable", "disable", "require", "optional", "show", "hide", "clear" (listas de campos ou de seções;
     ocultar também tira a obrigatoriedade), "fill": {"Campo": "texto" | {"field": "Outro campo"} |
-    {"from": "usuario|usuario_login|iniciador|iniciador_login|etapa|etapa_nome|instancia|titulo|hoje"}},
+    {"from": "usuario|usuario_login|usuario_matricula|iniciador|iniciador_login|iniciador_matricula|etapa|etapa_nome|instancia|titulo|hoje"}},
     "text": {"idDoRotulo": "texto"}, "alert": "mensagem", "run": ["idDoBotao"],
     "theme": true (aplica o tema visual: legendas e botões azuis, no padrão dos formulários do SE; use no "carregar").
     "salvar" roda antes de gravar (bom para preencher ou avisar), mas não impede a gravação: para exigir
@@ -263,6 +274,34 @@ def se_document_process(path: str) -> str:
 def se_document_form(path: str) -> str:
     """Gera a documentação em Markdown de um formulário exportado (.seform)."""
     return docs.form_markdown(seform.loads(_read(path)))
+
+
+def _guide() -> str:
+    text = GUIDE.read_text(encoding="utf-8")
+    return text.split("---", 2)[2].strip() if text.startswith("---") else text
+
+
+@mcp.prompt(name="planejar_processo", description="Guia para criar um processo completo no SE Suite a partir de um pedido")
+def planejar_processo(pedido: str) -> str:
+    return f"{_guide()}\n\n---\n\nPedido do usuário:\n{pedido}\n\nComece pela etapa 1 (entender o pedido)."
+
+
+@mcp.resource("sesuite://guia", name="guia", description="Guia de uso do sesuite-mcp (do pedido ao processo testado)",
+              mime_type="text/markdown")
+def recurso_guia() -> str:
+    return _guide()
+
+
+@mcp.resource("sesuite://regras", name="regras", description="Linguagem e padrões de regras de formulário",
+              mime_type="text/markdown")
+def recurso_regras() -> str:
+    return (DOCS / "REGRAS.md").read_text(encoding="utf-8") if (DOCS / "REGRAS.md").exists() else "Veja docs/REGRAS.md no repositório."
+
+
+@mcp.resource("sesuite://design", name="design", description="Medidas e padrões de design de formulários",
+              mime_type="text/markdown")
+def recurso_design() -> str:
+    return (DOCS / "DESIGN.md").read_text(encoding="utf-8") if (DOCS / "DESIGN.md").exists() else "Veja docs/DESIGN.md no repositório."
 
 
 def main():

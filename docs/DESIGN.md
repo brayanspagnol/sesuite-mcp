@@ -47,8 +47,10 @@ execução.
 | `xl` | 8 | descrição curta |
 | `full` | 12 | texto longo, opções, nota, subgrupo |
 
-Padrões por tipo: texto 4, número 2, data 2, hora 2, caixa de seleção 3, botão 2, texto longo, opções, nota e
-subgrupo 12. Se o rótulo não cabe, o campo ganha colunas até caber (o SE corta rótulos com reticências).
+Sem `size`, o tamanho vem do assunto do rótulo (vale a primeira palavra-chave: "Código do cliente" é um
+código): CEP, UF, número, código, ramal, placa, km → `xs`; telefone, CPF/CNPJ, valor, matrícula, pedido, cidade,
+bairro, área, status → `s`; nome, e-mail, rua, endereço, responsável, cliente, produto → `l`; o resto → `m`.
+Outros tipos: número 2, data 2, hora 2, caixa de seleção 3, botão 2, texto longo, opções, nota e subgrupo 12. Se o rótulo não cabe, o campo ganha colunas até caber (o SE corta rótulos com reticências).
 `"newline": true` força o campo a começar uma linha nova.
 
 ## O que o SE faz diferente do que o desenho sugere

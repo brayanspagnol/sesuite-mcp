@@ -29,6 +29,7 @@ GROUP_OPS = {"enable": "Habilitar", "disable": "Desabilitar", "require": "Requer
 GRAPHIC_OPS = {k: GROUP_OPS[k] for k in ("enable", "disable", "show", "hide")}
 SOURCES = {  # valores do contexto do workflow; o compilador do servidor só aceita o nome da opção, não o número
     "usuario": "USUARIOLOGADO('Nome')", "usuario_login": "USUARIOLOGADO('Login')",
+    "usuario_matricula": "USUARIOLOGADO('Matrícula')", "iniciador_matricula": "INICIADOR('Matrícula')",
     "iniciador": "INICIADOR('Nome')", "iniciador_login": "INICIADOR('Login')",
     "etapa": "ATIVIDADE('Identificador')", "etapa_nome": "ATIVIDADE('Nome')",
     "instancia": "IDENTIFICADORSESUITE()", "titulo": "TITULOPROCESSO()", "hoje": "HOJE()",

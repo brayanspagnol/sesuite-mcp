@@ -34,7 +34,11 @@ SE Suite, inicia o workflow e documenta tudo.
   grade de 12 colunas, subgrupos, notas, área auxiliar oculta e tema visual), com prévia em HTML antes de
   importar e atualização do layout no mesmo formulário. Veja [docs/DESIGN.md](docs/DESIGN.md).
 - **Processos**: etapas com vários botões (avançar, devolver, cancelar), retornos, decisões automáticas
-  pelo valor dos campos, raias por equipe e fins "Finalizado" ou "Cancelado".
+  pelo valor dos campos, raias por equipe, executor escolhido no formulário e fins "Finalizado" ou
+  "Cancelado". Reimportar o mesmo identificador gera uma nova revisão do mesmo processo.
+- **Guia do agente**: o servidor traz instruções, o prompt `planejar_processo` e os recursos `sesuite://guia`,
+  `sesuite://regras` e `sesuite://design`, que levam o agente do pedido ao processo testado. No Claude Code o
+  mesmo guia funciona como skill (veja abaixo).
 - **Publicação**: importa e libera a revisão do processo, deixando pronto para uso.
 - **Regras de formulário**: descreva o comportamento em JSON (mostrar/ocultar seções, exigir, bloquear,
   preencher com usuário ou etapa, comportamento por etapa) e o MCP gera a fórmula do SE, validada e gravada
@@ -98,6 +102,16 @@ claude mcp add sesuite \
 }
 ```
 </details>
+
+### Skill para o Claude Code (opcional)
+
+O guia do agente também é uma skill. Para usar no Claude Code:
+
+```bash
+ln -s /caminho/sesuite-mcp/src/sesuite_mcp/skill ~/.claude/skills/sesuite-mcp
+```
+
+Em outros clientes MCP, use o prompt `planejar_processo` ou o recurso `sesuite://guia`.
 
 ### Configuração
 
@@ -198,6 +212,10 @@ atualização do SE Suite pode mudar alguma delas; por isso cada resposta inespe
 - [x] Decisões automáticas (gateway com condição em campo)
 - [x] Raias e executores por equipe
 - [x] Design no padrão dos formulários grandes, prévia em HTML e atualização do layout no lugar
+- [x] Executor definido no formulário (pela matrícula), com equipe ou iniciador como reserva
+- [x] Guia do agente (skill, prompt e recursos MCP)
+- [ ] Executor "gestor do iniciador" validado em execução
+- [ ] Prazos e notificações por etapa
 - [ ] Listas ligadas a outra tabela em formulários gerados (hoje: grupo de opções)
 - [ ] Formulários responsivos
 - [ ] Atividades de sistema e subprocessos

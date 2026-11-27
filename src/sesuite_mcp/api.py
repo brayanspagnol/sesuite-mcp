@@ -59,6 +59,9 @@ async def import_package(s: Session, kind: str, data: bytes, name: str, options:
         await s.request("PUT", f"{base}/{started['oid']}/cancel")
         raise SEError(f"o import precisa de mapeamento de dependências (ainda não suportado): {deps}")
     await s.request("PUT", f"{base}/{started['oid']}/finish")
+    if details.get("type") == "PROCESS_REVISION_IN_PROGRESS":
+        raise SEError(f"o processo {details.get('parameters')} já tem uma revisão em andamento (de um import anterior): "
+                      "libere-a com se_release_process e importe de novo")
     if final["status"] not in ("FINISHED", "FINISHED_WITH_WARNINGS"):
         raise SEError(f"import de {kind} terminou em {final['status']}: {details}")
     return {"status": final["status"], "details": details}

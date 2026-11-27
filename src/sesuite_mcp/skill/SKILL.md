@@ -1,0 +1,107 @@
+---
+name: sesuite-mcp
+description: Use ao criar ou alterar formulários, regras, processos ou workflows no SoftExpert SE Suite com o sesuite-mcp (ferramentas se_*). Guia o pedido do começo ao fim — entrevista, design do formulário, regras, processo, publicação, testes e documentação — com os padrões dos formulários reais do SE e as armadilhas já conhecidas.
+---
+
+# Processos no SE Suite com o sesuite-mcp
+
+Este guia transforma um pedido em linguagem natural ("um chamado com triagem, atendimento e validação") num
+formulário bem desenhado, com regras, num processo publicado e testado. Siga as etapas na ordem.
+
+## 1. Entender o pedido
+
+Antes de qualquer ferramenta, levante o que faltar (pergunte só o que não dá para deduzir):
+
+- **Objetivo** do processo e **quem abre** a solicitação.
+- **Etapas** e **quem executa** cada uma: o iniciador, uma equipe (identificador da equipe no SE) ou uma pessoa
+  escolhida no formulário.
+- **Decisões automáticas**: o que muda o caminho (ex.: prioridade alta vai direto para o atendimento).
+- **Dados por etapa**: o que o solicitante informa, o que cada etapa preenche, o que é obrigatório e quando.
+- **Saídas**: concluir, devolver para correção, cancelar.
+- **Ambiente**: de preferência homologação. Peça o formulário-modelo e o processo-modelo exportados do próprio
+  ambiente (eles carregam categoria de tabela, logo, tipo de processo e situações).
+- **Testes**: tarefas de equipe aparecem para todos os membros. Confirme com o usuário qual equipe pode receber
+  tarefas de teste.
+
+## 2. Desenhar o formulário (`se_build_form`)
+
+Monte as seções pela ordem em que o processo acontece:
+
+1. **Cabeçalho**: `header_fields` com Nº da solicitação, data e hora de abertura (o logo vem do modelo).
+2. **Solicitante**: quem abre, contato, área; caixa "Abrir para outra pessoa" quando fizer sentido.
+3. **Detalhes da solicitação**: uma nota de instrução (`type: "note"`) antes de escolhas importantes; opções
+   (`radio`) para categorias; **subgrupos lado a lado** (`type: "group"`, `size: 4`) para os detalhes de cada
+   categoria.
+4. **Uma seção por etapa de atendimento** (Triagem, Tratativa, Validação...), na ordem do processo.
+5. **Campos de apoio** das regras (códigos, auxiliares) com `"hidden": true`.
+
+Tipos: `text`, `number`, `textarea`, `date`, `hour`, `checkbox`, `radio` (opções fixas), `button`, `note`,
+`group`. Lista ligada a outra tabela **não** é gerada: use `radio`.
+
+Tamanhos: deixe o MCP deduzir pelo rótulo (CEP, número, código ficam estreitos; telefone, valor, cidade médios;
+nome, e-mail, rua, responsável largos). Use `size` (`xs`, `s`, `m`, `l`, `xl`, `full` ou 1–12) só para ajustar,
+e `"newline": true` para começar linha. Identificadores: colunas em minúsculas (`nomesolicitante`), seções
+`sec...`, grupos `grp...`.
+
+**Sempre** rode `se_preview_form` e olhe o resultado antes de importar. Corrija rótulos cortados, linhas vazias
+e blocos desalinhados no próprio JSON.
+
+## 3. Regras (`se_form_rules`)
+
+Padrões que funcionam (e testados na tela real):
+
+| Necessidade | Regra |
+|---|---|
+| Visual igual ao dos formulários do SE | `{"on": "carregar", "then": {"theme": true}}` |
+| Número e cabeçalho automáticos | `carregar` → `fill` com `{"from": "instancia"}`, `disable` na seção do cabeçalho |
+| Seção de uma etapa só aparece nela | `carregar` + `when: {"step": "Tratativa"}` → `show`/`require`; senão `hide` |
+| Etapas seguintes não editam o que já foi preenchido | `carregar` + `when step` → `disable` nas seções anteriores |
+| Categoria habilita o bloco certo | `alterar` na opção → `enable` no grupo escolhido, `disable` nos outros (repita no `carregar`) |
+| Campo condicional | `alterar` → `show` + `require`; senão `hide` + `clear` |
+| Quem executa a próxima etapa vem do formulário | `fill` com `{"from": "usuario_matricula"}` no campo usado como executor |
+
+Cuidados:
+
+- Prefira **desabilitar** blocos no meio do formulário; ocultar deixa espaço vazio (o SE não reorganiza a tela).
+  Oculte seções inteiras do fim (ex.: Tratativa na abertura).
+- Nunca sobreponha blocos para mostrar um de cada vez: o SE decide quem pertence a cada seção pela posição.
+- A regra `salvar` não impede a gravação. Para obrigar, use `require`; para liberar Devolver/Cancelar, use
+  `skip_required` no botão do processo.
+- Use `dry_run: true` para revisar as fórmulas antes de gravar.
+
+## 4. Processo (`se_build_process`)
+
+- Etapas com botões (`actions`), destinos `@finalizado` / `@cancelado` e retornos.
+- `"skip_required": true` em **Devolver** e **Cancelar** (não cobram campos obrigatórios).
+- Decisões automáticas (`decision`) pelo valor dos campos; o último ramo, sem `when`, é o padrão.
+- Executores: `"iniciador"`, `{"team": "<equipe>", "name": "..."}`, ou
+  `{"field": "<campo com a matrícula>", "fallback": {"team": "..."}}` — a etapa vai para a pessoa cuja
+  **matrícula** está no campo (login não funciona); vazio, para o fallback. `"gestor"` existe, mas não foi
+  testado em execução.
+- O identificador de cada etapa é o próprio nome; é ele que as regras usam em `{"step": ...}`.
+
+## 5. Publicar e testar
+
+1. `se_login` (o usuário entra na janela do MCP; enquanto testa, ele não deve entrar no SE em outro navegador, ou
+   o SE derruba a sessão).
+2. `se_import_form` → `se_form_rules` → `se_build_process` → `se_import_process` → `se_release_process`.
+3. `se_start_workflow` e `se_execute_step` em cada etapa, preenchendo pelos rótulos (caixa de seleção e opção
+   com `true`). Confira o caminho com `se_enabled_steps`.
+4. **Um único formulário e um único processo de teste.** Para mudar o layout, gere de novo com os mesmos
+   identificadores e use `se_update_form_layout`. Para mudar o processo, importe de novo o mesmo identificador
+   (cria uma nova revisão) e libere. Não crie um artefato novo a cada tentativa.
+5. Deixe claro no título das instâncias e nos nomes que são testes ("pode excluir").
+
+## 6. Documentar e entregar
+
+`se_document_form` e `se_document_process` geram a documentação (campos, seções, regras legíveis, etapas,
+condições das decisões, executores). Entregue ao usuário com o que foi testado e o que ficou pendente.
+
+## Armadilhas conhecidas
+
+- Funções de contexto e operações de seção usam o **nome** da opção (`ATIVIDADE('Identificador')`,
+  `'Ocultar'`); números quebram o compilador do SE. As ferramentas já fazem isso; cuide ao escrever fórmulas
+  à mão (`se_form_rule`).
+- Data desenha os ícones fora da caixa; hora tem largura própria; rótulos soltos usam a fonte do item.
+- Reimportar um processo com revisão em andamento falha: libere a revisão antes.
+- Referências: `docs/REGRAS.md` (linguagem de regras) e `docs/DESIGN.md` (medidas e exemplo completo).

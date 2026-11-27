@@ -77,6 +77,13 @@ def process_markdown(doc: dict) -> str:
                     who += f" {teams.get(str(n['cdteam']), n['cdteam'])}"
                 out.append(f"- Identificador: `{n.get('idstruct')}`")
                 out.append(f"- Executor: {who}")
+                if n.get("cdformulaexecutor"):  # executor trocado por fórmula ao habilitar a etapa
+                    f = (P.get("formulaList") or {}).get(str(n["cdformulaexecutor"])) or {}
+                    rel = (P.get("exportFormula") or {}).get("relationList") or {}
+                    marks = {a["key"]: a["idname"] for a in (rel.get("entityattrib") or {}).values()}
+                    cols = [marks.get(m, m) for m in re.findall(r"[0-9a-f]{32}_\d+", f.get("txformula") or "") if m in marks]
+                    out.append(f"- Executor definido no formulário: matrícula do campo `{cols[0]}` (se vazio, o executor acima)"
+                               if cols else "- Executor definido por fórmula")
                 if forms.get(n["cdstruct"]):
                     out.append(f"- Formulário: {', '.join(forms[n['cdstruct']])}")
                 for a in sorted(actions.get(n["cdstruct"], []), key=lambda a: int(a.get("nrorder") or 0)):

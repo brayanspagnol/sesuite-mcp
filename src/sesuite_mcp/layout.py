@@ -6,6 +6,8 @@ reais: área útil de 800 a 1000 px, linhas de 40 px (rótulo + caixa), 4 a 6 ca
 e subgrupos lado a lado.
 """
 import math
+import re
+import unicodedata
 from dataclasses import dataclass, field
 
 COLS, GAP, PAD, LEGEND, ROW_GAP, SECTION_GAP, MARGIN = 12, 10, 12, 26, 10, 14, 15
@@ -41,9 +43,32 @@ def _text_w(text: str) -> float:
     return len(text or "") * CHAR_W
 
 
+# tamanho pelo assunto do campo, quando o "size" não vem (padrões dos formulários reais)
+_GUESS = [
+    (2, r"\b(cep|uf|ramal|km|qtd|quantidade|n[ºo°]?\.?|numero|num|codigo|cod|idade|ano|sigla|dv|digito|placa)\b"),
+    (3, r"\b(telefone|celular|fone|whats\w*|cpf|cnpj|rg|valor|preco|r\$|matricula|pedido|nota fiscal|nf|"
+        r"cidade|bairro|area|setor|departamento|filial|regiao|status|situacao|prioridade|login|usuario|cargo|funcao)\b"),
+    (6, r"\b(nome|razao social|e-?mail|endereco|rua|logradouro|responsavel|solicitante|cliente|fornecedor|"
+        r"empresa|titulo|assunto|produto|equipamento|contato)\b"),
+]
+
+
+def _plain(text: str) -> str:
+    return unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode().lower()
+
+
+def guess_span(kind: str, label: str) -> int:
+    if kind not in ("text", "number"):
+        return SPAN.get(kind, 4)
+    words = _plain(label)
+    # vale a palavra-chave que aparece primeiro: "Código do cliente" é um código, "Nome do cliente" é um nome
+    hits = [(m.start(), span) for span, pattern in _GUESS for m in [re.search(pattern, words)] if m]
+    return min(hits)[1] if hits else SPAN.get(kind, 4)
+
+
 def span_of(node: Node, col_w: float) -> int:
     s = node.size
-    span = SIZES.get(s, s) if s is not None else SPAN.get(node.kind, 4)
+    span = SIZES.get(s, s) if s is not None else guess_span(node.kind, node.label)
     if not isinstance(span, int) or not 1 <= span <= COLS:
         raise ValueError(f"tamanho inválido '{s}': use {sorted(SIZES)} ou um número de 1 a 12")
     if node.kind in ("text", "number", "date", "hour", "checkbox", "button") and node.label:
