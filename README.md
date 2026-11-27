@@ -24,12 +24,20 @@ no **SoftExpert SE Suite** a partir de um agente de IA (Claude Code, Claude Desk
 | `se_export_process` | Exporta um processo para `.procx` | sim |
 | `se_build_linear_process` | Gera um processo Início → etapas → Término a partir de um modelo | não |
 | `se_import_process` | Importa um `.procx` (valida antes de enviar) | sim |
+| `se_release_process` | Libera a revisão do processo (deixa pronto para instanciar) | sim |
 | `se_start_workflow` | Inicia uma instância de workflow | sim |
+| `se_my_tasks` | Lista as etapas pendentes do usuário logado | sim |
+| `se_enabled_steps` | Mostra as etapas habilitadas de uma instância e suas ações | sim |
+| `se_execute_step` | Executa uma etapa, preenchendo o formulário pelos rótulos dos campos | sim |
 | `se_document_process` | Documenta um processo em Markdown | não |
 | `se_document_form` | Documenta um formulário em Markdown | não |
 
-Ainda em desenvolvimento: liberar a revisão do processo, executar etapas, criar formulários (incluindo
-formulários responsivos e regras de campo), decisões (gateways) e raias por equipe.
+Ainda em desenvolvimento: criar formulários por API (hoje o import de formulário usa o assistente da tela),
+formulários responsivos, regras de formulário (mostrar/ocultar, habilitar, obrigatório, preencher, botões e
+scripts), decisões (gateways) e raias por equipe.
+
+Fluxo validado de ponta a ponta: gerar processo → importar → liberar → iniciar → executar todas as etapas →
+instância encerrada como "Finalizado".
 
 ## Instalação
 
