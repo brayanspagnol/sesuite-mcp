@@ -1,0 +1,138 @@
+# Design de formulários
+
+O `se_build_form` gera formulários no padrão visual dos formulários grandes do SE Suite (chamados, solicitações
+com dezenas de campos e regras). As medidas abaixo foram tiradas de formulários reais e conferidas na tela de
+execução.
+
+## Estrutura da tela
+
+```text
+┌──────────────────────────────────────────────────────────────────────────┐
+│ [logo]          Título do formulário                     ┌ Nº ────────┐  │
+│                                                          │ Data  [📅] │  │
+│                                                          └ Hora ──────┘  │
+└──────────────────────────────────────────────────────────────────────────┘
+┌ Solicitante ─────────────────────────────────────────────────────────────┐
+│ Nome do solicitante *            Telefone          Área                  │
+│ [______________________]         [__________]      [__________]          │
+│ ☐ Abrir para outra pessoa  Informe quem é o solicitante [____________]   │
+└──────────────────────────────────────────────────────────────────────────┘
+┌ Ocorrência ──────────────────────────────────────────────────────────────┐
+│ Selecione a categoria em que melhor se encaixa o seu chamado:            │
+│ Categoria  ○ Entrega   ○ Assistência técnica   ○ Frota                   │
+│ ┌ Entrega ──────────┐ ┌ Assistência técnica ┐ ┌ Frota ─────────────┐     │
+│ │ ...               │ │ ...                 │ │ ...                │     │
+│ └───────────────────┘ └─────────────────────┘ └────────────────────┘     │
+└──────────────────────────────────────────────────────────────────────────┘
+```
+
+- **Cabeçalho**: o logo vem do formulário-modelo (item de imagem ligado ao arquivo-modelo do ambiente), o título
+  fica centralizado e os campos de `header_fields` (número, data, hora) ficam num quadro à direita.
+- **Seções**: um quadro com título por assunto, na largura toda (900 px por padrão, `width` de 600 a 1400).
+- **Grade de 12 colunas**: os campos entram da esquerda para a direita e quebram a linha quando não cabem.
+  Cada linha tem 40 px (rótulo + caixa) e 10 px de espaço.
+- **Subgrupos** (`type: "group"`): quadros dentro da seção, lado a lado conforme o `size`; os da mesma linha
+  ficam com a mesma altura.
+- **Área auxiliar**: campos com `"hidden": true` vão para um quadro oculto à direita da área visível, como nos
+  formulários reais (campos de apoio das regras). Ali também fica o botão `cssTema`, portador do tema visual.
+
+## Tamanhos
+
+| `size` | Colunas | Uso típico |
+|---|---|---|
+| `xs` | 2 | código, número, CEP, data |
+| `s` | 3 | telefone, área, botão |
+| `m` | 4 | texto comum (padrão) |
+| `l` | 6 | nome, rua |
+| `xl` | 8 | descrição curta |
+| `full` | 12 | texto longo, opções, nota, subgrupo |
+
+Padrões por tipo: texto 4, número 2, data 2, hora 2, caixa de seleção 3, botão 2, texto longo, opções, nota e
+subgrupo 12. Se o rótulo não cabe, o campo ganha colunas até caber (o SE corta rótulos com reticências).
+`"newline": true` força o campo a começar uma linha nova.
+
+## O que o SE faz diferente do que o desenho sugere
+
+- **Data**: os botões de calendário e de limpar ficam *fora* da caixa (cerca de 36 px à direita). O layout já
+  desconta esse espaço da largura do campo.
+- **Hora**: o SE desenha a caixa com largura própria; o layout usa 70 px.
+- **Rótulos soltos** (título, notas, legenda das opções) usam a fonte gravada no item: o título sai com 20 px e
+  o resto com 12 px. Sem isso, herdam a fonte do modelo, que costuma ser grande.
+- **Seções e subgrupos são geométricos**: as regras de seção (`ACAOGRUPO`) agem sobre os campos que estão
+  *dentro do retângulo* do quadro. Por isso não sobreponha blocos para mostrar um de cada vez: os campos se
+  misturam. Para blocos exclusivos, deixe-os lado a lado e habilite o escolhido e desabilite os outros, como no
+  exemplo abaixo.
+- **Ocultar deixa espaço vazio**: o SE não reorganiza a tela. Oculte seções inteiras (que ficam no fim, como
+  "Tratativa") e prefira desabilitar blocos no meio do formulário.
+
+## Tema visual
+
+Os formulários grandes usam CSS próprio para destacar legendas, títulos e botões. O MCP faz igual: a regra
+
+```json
+{"on": "carregar", "then": {"theme": true}}
+```
+
+injeta o CSS no botão oculto `cssTema` (criado por `se_build_form`): legendas em azul e negrito, quadros com
+cantos arredondados, botões azuis e foco destacado nos campos.
+
+## Exemplo completo (padrão "chamado operacional")
+
+```json
+{
+ "header_fields": [
+  {"id": "numsolicitacao", "label": "Nº da solicitação"},
+  {"id": "dtabertura", "label": "Data de abertura", "type": "date"},
+  {"id": "hrabertura", "label": "Hora", "type": "hour"}
+ ],
+ "sections": [
+  {"title": "Solicitante", "fields": [
+    {"id": "nome", "label": "Nome do solicitante", "required": true, "size": "l"},
+    {"id": "telefone", "label": "Telefone / Ramal", "size": "s"},
+    {"id": "area", "label": "Área", "size": "s"},
+    {"id": "outrosolicitante", "label": "Abrir para outra pessoa", "type": "checkbox", "newline": true},
+    {"id": "solicitante", "label": "Informe quem é o solicitante", "size": "l"}
+  ]},
+  {"title": "Ocorrência", "fields": [
+    {"type": "note", "text": "Selecione a categoria em que melhor se encaixa o seu chamado:"},
+    {"id": "categoria", "label": "Categoria", "type": "radio", "required": true,
+     "options": ["Entrega", "Assistência técnica", "Frota"]},
+    {"type": "group", "id": "grpEntrega", "title": "Entrega", "size": 4, "fields": [
+      {"id": "tipoentrega", "label": "Problema", "type": "radio",
+       "options": ["Não realizada", "Produto avariado", "Produto faltando", "Fora de rota"]},
+      {"id": "pedido", "label": "Pedido de venda", "size": 12}]},
+    {"type": "group", "id": "grpAssistencia", "title": "Assistência técnica", "size": 4, "fields": [
+      {"id": "ordemservico", "label": "Ordem de serviço", "size": 12}]},
+    {"type": "group", "id": "grpFrota", "title": "Frota", "size": 4, "fields": [
+      {"id": "placa", "label": "Placa", "size": 6},
+      {"id": "km", "label": "Km", "type": "number", "size": 6}]}
+  ]},
+  {"title": "Tratativa", "fields": [
+    {"id": "responsavel", "label": "Responsável"},
+    {"id": "prazo", "label": "Prazo", "type": "date"},
+    {"id": "tratativa", "label": "Tratativa realizada", "type": "textarea", "height": 100},
+    {"id": "auxcategoria", "label": "Categoria (auxiliar)", "hidden": true}
+  ]}
+ ]
+}
+```
+
+Regras que completam o exemplo (`se_form_rules`):
+
+```json
+[
+ {"on": "carregar", "then": {"theme": true, "fill": {"numsolicitacao": {"from": "instancia"}},
+                             "disable": ["secDadosCabecalho"]}},
+ {"on": "carregar", "when": {"step": "Abertura"}, "then": {"hide": ["secTratativa"]}},
+ {"on": "alterar", "field": "categoria", "when": {"field": "categoria", "equals": "Frota"},
+  "then": {"enable": ["grpFrota"]}, "else": {"disable": ["grpFrota"]}}
+]
+```
+
+## Fluxo de trabalho
+
+1. `se_build_form` gera o `.seform`.
+2. `se_preview_form` desenha o layout em HTML, sem tocar no SE; ajuste `size`, `newline` e grupos até ficar bom.
+3. `se_import_form` cria o formulário uma vez.
+4. Para refinar depois, gere de novo com os mesmos identificadores e use `se_update_form_layout`: posição,
+   tamanho e fonte são gravados pelo designer do próprio SE no **mesmo** formulário, sem criar outro.

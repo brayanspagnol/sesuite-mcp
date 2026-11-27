@@ -6,7 +6,7 @@ from pathlib import Path
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from . import api, docs, form_builder, process_builder, workflow
+from . import api, designer, docs, form_builder, preview, process_builder, workflow
 from . import rules as formrules
 from .browser import Session
 from .formats import procx, seform
@@ -134,20 +134,51 @@ async def se_execute_step(record_key: str, step: str | None = None, action: str 
 
 
 @tool
-def se_build_form(template_seform: str, idform: str, name: str, table: str, sections: list[dict], save_to: str) -> str:
-    """Gera (sem importar) um formulário com layout automático em seções de 2 colunas.
+def se_build_form(template_seform: str, idform: str, name: str, table: str, sections: list[dict], save_to: str,
+                  header_fields: list[dict] | None = None, width: int = 900) -> str:
+    """Gera (sem importar) um formulário no padrão visual dos formulários grandes do SE.
 
-    template_seform: um formulário exportado do próprio ambiente, usado como modelo (precisa ter seção, título
-    e campos dos tipos usados). sections: [{"title": "Solicitante", "id": "secSolicitante", "fields": [{"id": "nome",
-    "label": "Nome", "type": "text|textarea|date|checkbox|button", "required": true},
-    {"id": "tipo", "label": "Tipo", "type": "radio", "options": ["Entrega", "Avaria", "Outros"]}]}].
-    O "id" da seção (opcional, padrão "sec" + título) é usado pelas regras para exibir/ocultar a seção inteira.
-    Lista ligada a outra tabela não é gerada (o import do SE não cria o relacionamento): use "radio".
-    table: identificador da tabela nova.
+    Layout: cabeçalho com o logo do modelo, título centralizado e quadro de dados à direita (header_fields);
+    seções com título; grade de 12 colunas com linhas compactas; subgrupos lado a lado; área auxiliar oculta.
+    template_seform: formulário exportado do próprio ambiente (empresta seção, título, logo e tipos de campo).
+    sections: [{"title": "Solicitante", "id": "secSolicitante", "fields": [...]}]. Campos:
+      {"id": "nome", "label": "Nome", "type": "text", "required": true, "size": "l"}
+      type: text, number, textarea ("height"), date, hour, checkbox, radio ("options"), button,
+            note (texto de instrução em "text"), group (subgrupo com "title", "id" e "fields").
+      size: xs (2 col), s (3), m (4), l (6), xl (8), full (12) ou 1-12; padrão por tipo (texto 4, data 2,
+            caixa de seleção 3, botão 2, texto longo/opções/nota/grupo 12). O rótulo nunca fica cortado.
+      "newline": true começa nova linha; "hidden": true leva o campo para a área auxiliar oculta.
+    Blocos exclusivos (ex.: um por categoria): deixe lado a lado e habilite/desabilite por regra; não
+    sobreponha, porque o SE decide quem pertence a cada seção pela posição.
+    A área auxiliar sempre tem o botão "cssTema", usado pela regra {"theme": true} (veja se_form_rules).
+    Confira o resultado com se_preview_form antes de importar. Lista ligada a outra tabela não é gerada.
     """
-    doc = form_builder.build_form(seform.loads(_read(template_seform)), idform, name, table, sections)
+    doc = form_builder.build_form(seform.loads(_read(template_seform)), idform, name, table, sections, header_fields, width)
     Path(save_to).expanduser().write_bytes(seform.dumps(doc))
-    return f"Formulário {idform} gerado em {save_to}. Importe com se_import_form."
+    return f"Formulário {idform} gerado em {save_to}. Confira com se_preview_form e importe com se_import_form."
+
+
+@tool
+def se_preview_form(path: str, save_to: str) -> str:
+    """Gera uma página HTML com o desenho do formulário (.seform), na posição e tamanho de cada item, sem acessar
+    o SE. Use para revisar o layout de um formulário gerado ou exportado antes de importar ou atualizar."""
+    Path(save_to).expanduser().write_text(preview.form_html(seform.loads(_read(path))), encoding="utf-8")
+    return f"Prévia salva em {save_to}."
+
+
+@tool
+async def se_update_form_layout(form_seform: str, new_layout_seform: str) -> dict:
+    """Aplica um layout novo a um formulário que já existe no SE, sem criar outro formulário.
+
+    form_seform: o export do formulário existente (salvo por se_import_form). new_layout_seform: o mesmo formulário
+    gerado de novo por se_build_form, com os mesmos identificadores de campos e seções. Posição, tamanho e fonte
+    são gravados pelo designer do próprio SE; o formulário precisa estar em revisão. Itens novos não são criados.
+    """
+    refs = seform.form_refs(seform.loads(_read(form_seform)))
+    r = await designer.update_layout(session(), refs["revisionformoid"], seform.loads(_read(new_layout_seform)))
+    data = await api.export_form(session(), refs["revisionformoid"], refs["oidentity"])
+    Path(form_seform).expanduser().write_bytes(data)
+    return {**r, "saved": form_seform}
 
 
 @tool
@@ -174,7 +205,8 @@ async def se_form_rules(form_seform: str, rules: list[dict], dry_run: bool = Fal
     Ações: "enable", "disable", "require", "optional", "show", "hide", "clear" (listas de campos ou de seções;
     ocultar também tira a obrigatoriedade), "fill": {"Campo": "texto" | {"field": "Outro campo"} |
     {"from": "usuario|usuario_login|iniciador|iniciador_login|etapa|etapa_nome|instancia|titulo|hoje"}},
-    "text": {"idDoRotulo": "texto"}, "alert": "mensagem", "run": ["idDoBotao"].
+    "text": {"idDoRotulo": "texto"}, "alert": "mensagem", "run": ["idDoBotao"],
+    "theme": true (aplica o tema visual: legendas e botões azuis, no padrão dos formulários do SE; use no "carregar").
     "salvar" roda antes de gravar (bom para preencher ou avisar), mas não impede a gravação: para exigir
     um campo use "require".
     Campos são achados pelo identificador da coluna, identificador do item ou rótulo (campo vence seção de

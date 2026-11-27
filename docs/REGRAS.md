@@ -70,6 +70,7 @@ fórmula só, que substitui a anterior daquele evento.
 | `text` | `{"idDoRotulo": valor}` | troca o texto (ou HTML) de um rótulo |
 | `alert` | mensagem | mostra um aviso |
 | `run` | botões | executa a regra de clique do botão (sub-rotina) |
+| `theme` | `true` | aplica o tema visual (legendas e botões azuis); veja [DESIGN.md](DESIGN.md) |
 
 Valores de `from`: `usuario` (nome do usuário logado), `usuario_login`, `iniciador` (nome), `iniciador_login`,
 `etapa` (identificador da etapa atual), `etapa_nome`, `instancia` (identificador da instância),

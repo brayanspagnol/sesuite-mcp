@@ -30,8 +30,9 @@ SE Suite, inicia o workflow e documenta tudo.
 
 ## Recursos
 
-- **Formulários**: gera tabela, campos e layout automático em seções de duas colunas, e importa sem
-  passar pelo assistente da tela.
+- **Formulários**: gera tabela, campos e layout no padrão dos formulários grandes do SE (cabeçalho com logo,
+  grade de 12 colunas, subgrupos, notas, área auxiliar oculta e tema visual), com prévia em HTML antes de
+  importar e atualização do layout no mesmo formulário. Veja [docs/DESIGN.md](docs/DESIGN.md).
 - **Processos**: etapas com vários botões (avançar, devolver, cancelar), retornos, decisões automáticas
   pelo valor dos campos, raias por equipe e fins "Finalizado" ou "Cancelado".
 - **Publicação**: importa e libera a revisão do processo, deixando pronto para uso.
@@ -113,7 +114,9 @@ claude mcp add sesuite \
 | Ferramenta | O que faz | Login |
 |---|---|:---:|
 | `se_login` | Abre o navegador e espera você entrar | — |
-| `se_build_form` | Gera um formulário com layout automático (texto, texto longo, data, caixa de seleção, opções, botão) | |
+| `se_build_form` | Gera um formulário no padrão visual do SE (texto, número, texto longo, data, hora, caixa de seleção, opções, botão, nota, subgrupo) | |
+| `se_preview_form` | Desenha o layout de um `.seform` em HTML, sem acessar o SE | |
+| `se_update_form_layout` | Aplica um layout novo ao mesmo formulário, pelo designer do SE | ✅ |
 | `se_import_form` | Importa o formulário e salva o export já criado no SE | ✅ |
 | `se_form_rules` | Cria as regras do formulário a partir de uma descrição declarativa | ✅ |
 | `se_form_rule` | Grava uma fórmula escrita à mão (ao carregar, salvar, alterar campo, clique) | ✅ |
@@ -194,6 +197,7 @@ atualização do SE Suite pode mudar alguma delas; por isso cada resposta inespe
 - [x] Regras de formulário declarativas: seções, obrigatoriedade, preenchimento, comportamento por etapa, botões
 - [x] Decisões automáticas (gateway com condição em campo)
 - [x] Raias e executores por equipe
+- [x] Design no padrão dos formulários grandes, prévia em HTML e atualização do layout no lugar
 - [ ] Listas ligadas a outra tabela em formulários gerados (hoje: grupo de opções)
 - [ ] Formulários responsivos
 - [ ] Atividades de sistema e subprocessos

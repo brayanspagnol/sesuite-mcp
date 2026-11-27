@@ -35,6 +35,14 @@ SOURCES = {  # valores do contexto do workflow; o compilador do servidor só ace
 }
 OPTION_NAMES = {"ATIVIDADE": ("Identificador", "Nome"), "USUARIOLOGADO": ("Login", "Matrícula", "Nome", "Código"),
                 "INICIADOR": ("Login", "Matrícula", "Nome"), "SOLICITANTE": ("Login", "Matrícula", "Nome")}
+THEME_CSS = (  # aparência dos formulários grandes do SE (legendas e botões azuis); sem aspas simples, vai num texto
+    "<style>fieldset{border:1px solid #c8d4e0!important;border-radius:6px}"
+    "legend{color:#1f4e79!important;font-weight:bold!important;font-size:13px!important}"
+    ".divlabel{color:#1f4e79}"
+    "button:not(.defaultZoom){background:#1f6fb2!important;color:#fff!important;border:1px solid #185a91!important;"
+    "border-radius:4px!important;font-weight:bold;cursor:pointer}"
+    "button:not(.defaultZoom):hover{background:#2a82cf!important}"
+    "input:focus,textarea:focus,select:focus{border-color:#1f6fb2!important;outline:none}</style>")
 CODES = json.loads((Path(__file__).parent / "data" / "formula_codes.json").read_text())
 
 
@@ -154,7 +162,7 @@ class _Formula:
         raise ValueError(f"condição do campo '{c['field']}' sem operador (equals, not_equals, in, not_in, empty, checked)")
 
     def actions(self, a: dict) -> list[str]:
-        unknown = set(a) - {*FIELD_OPS, "fill", "text", "alert", "run"}
+        unknown = set(a) - {*FIELD_OPS, "fill", "text", "alert", "run", "theme"}
         if unknown:
             raise ValueError(f"ação desconhecida: {sorted(unknown)}")
         cols = {op: [] for op in FIELD_OPS}
@@ -194,6 +202,11 @@ class _Formula:
             if not it["id"]:
                 raise ValueError(f"'{name}' precisa de identificador para receber texto")
             lines.append(f"x = ACAOITEMGRAFICO('{it['id']}';'';{self.value(v)})")
+        if a.get("theme"):  # o CSS entra no lugar do texto de um botão oculto e passa a valer na tela toda
+            it = _find(self.items, "cssTema" if a["theme"] is True else a["theme"])
+            if not it["id"]:
+                raise ValueError("o portador do tema precisa de identificador")
+            lines.append(f"x = ACAOITEMGRAFICO('{it['id']}';'';{self.value(THEME_CSS)})")
         if a.get("alert"):
             lines.append(f"x = ALERT({_lit(a['alert'])})")
         for name in ([a["run"]] if isinstance(a.get("run"), str) else a.get("run") or []):
