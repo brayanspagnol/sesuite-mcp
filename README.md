@@ -1,75 +1,198 @@
+<div align="center">
+
+<img src="assets/logo.svg" width="112" alt="sesuite-mcp">
+
 # sesuite-mcp
 
-Servidor [MCP](https://modelcontextprotocol.io) para criar e operar formulários, processos e workflows
-no **SoftExpert SE Suite** a partir de um agente de IA (Claude Code, Claude Desktop, Cursor etc.).
+**Servidor MCP para criar formulários, processos e workflows no SoftExpert SE Suite a partir de um agente de IA.**
 
-> Projeto em desenvolvimento. Validado no SE Suite 2.2.4 (versão de export 2.02.04).
-> Use primeiro em um ambiente de homologação.
+[![Licença: MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-2ea44f.svg)](LICENSE)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776ab.svg?logo=python&logoColor=white)](https://www.python.org/)
+[![MCP](https://img.shields.io/badge/MCP-servidor-4338ca.svg)](https://modelcontextprotocol.io)
+[![Plataformas](https://img.shields.io/badge/plataformas-Linux%20%7C%20macOS%20%7C%20Windows-0f766e.svg)](#instalação)
+[![SE Suite](https://img.shields.io/badge/SE%20Suite-2.2.x-f59e0b.svg)](#compatibilidade)
+[![Status](https://img.shields.io/badge/status-em%20desenvolvimento-orange.svg)](#roadmap)
+
+[Recursos](#recursos) ·
+[Como funciona](#como-funciona) ·
+[Instalação](#instalação) ·
+[Ferramentas](#ferramentas) ·
+[Exemplo](#exemplo-um-chamado-completo) ·
+[Roadmap](#roadmap)
+
+</div>
+
+---
+
+Descreva o que você precisa em linguagem natural ("um processo de chamado com triagem, atendimento e
+validação, com opção de devolver e cancelar") e o agente monta o formulário, o processo, publica no
+SE Suite, inicia o workflow e documenta tudo.
+
+## Recursos
+
+- 🧾 **Formulários**: gera tabela, campos e layout automático em seções de duas colunas, e importa sem
+  passar pelo assistente da tela.
+- 🔀 **Processos**: etapas com vários botões (avançar, devolver, cancelar), retornos e fins
+  "Finalizado" ou "Cancelado".
+- 🚀 **Publicação**: importa e libera a revisão do processo, deixando pronto para uso.
+- ▶️ **Workflow**: inicia instâncias, lista tarefas, executa etapas e preenche o formulário pelos rótulos dos campos.
+- 📚 **Documentação**: transforma qualquer processo ou formulário exportado em Markdown.
+- 🔐 **Login de verdade**: você entra pelo navegador (SSO e MFA funcionam); o MCP nunca vê senha nem cookie.
 
 ## Como funciona
 
-- **Login pelo navegador.** O MCP abre uma janela própria do navegador (perfil separado) e você faz login
-  normalmente, inclusive com SSO ou MFA. Todas as chamadas ao SE Suite rodam dentro dessa página, então o
-  MCP nunca recebe senha nem cookie.
-- **Arquivos nativos do SE Suite.** Formulários e processos são gerados nos mesmos formatos que o SE Suite
-  exporta (`.seform` e `.procx`) e importados pelas rotas que a própria interface usa.
-- **Processo-modelo.** Para gerar um processo, o MCP parte de um processo exportado do seu ambiente, porque
-  ele carrega configurações que variam de empresa para empresa (tipo de processo, calendário, SLA).
+```mermaid
+flowchart LR
+    A[Agente de IA<br/>Claude, Cursor...] -- MCP --> B[sesuite-mcp]
+    B -- abre e controla --> C[Navegador do MCP<br/>perfil próprio]
+    U([Você]) -- faz login --> C
+    C -- chamadas HTTP<br/>dentro da sessão --> D[(SE Suite)]
+    B -- gera --> E[.seform / .procx]
+    E -- import --> D
+```
 
-## Ferramentas
-
-| Ferramenta | O que faz | Precisa de login |
-|---|---|---|
-| `se_login` | Abre o navegador e espera o login | — |
-| `se_export_process` | Exporta um processo para `.procx` | sim |
-| `se_build_form` | Gera um formulário com layout automático a partir de um formulário-modelo | não |
-| `se_import_form` | Importa o formulário (sem o assistente da tela) e salva o export já criado | sim |
-| `se_build_process` | Gera um processo com etapas, botões, retornos e fins Finalizado/Cancelado | não |
-| `se_import_process` | Importa um `.procx` (valida antes de enviar) | sim |
-| `se_release_process` | Libera a revisão do processo (deixa pronto para instanciar) | sim |
-| `se_start_workflow` | Inicia uma instância de workflow | sim |
-| `se_my_tasks` | Lista as etapas pendentes do usuário logado | sim |
-| `se_enabled_steps` | Mostra as etapas habilitadas de uma instância e suas ações | sim |
-| `se_execute_step` | Executa uma etapa, preenchendo o formulário pelos rótulos dos campos | sim |
-| `se_document_process` | Documenta um processo em Markdown | não |
-| `se_document_form` | Documenta um formulário em Markdown | não |
-
-Fluxo validado de ponta a ponta no SE Suite 2.2.4: gerar formulário → importar → gerar processo com
-botões de avançar, devolver e cancelar → importar → liberar → iniciar → executar as etapas (passando pelos
-retornos) → instância encerrada como "Finalizado" ou "Cancelado", com os dados do formulário gravados.
-
-Ainda em desenvolvimento: regras de formulário (mostrar/ocultar, habilitar, obrigatório, preencher, botões e
-scripts), decisões automáticas (gateways com condição), raias por equipe, formulários responsivos e
-atividades de sistema.
+- O MCP abre uma janela própria do navegador e você faz login nela uma vez. A sessão fica salva no perfil
+  do MCP e é mantida ativa enquanto ele estiver aberto.
+- Toda chamada ao SE Suite roda dentro dessa página, com a sua permissão de usuário.
+- Formulários e processos são gerados nos formatos nativos de export do SE Suite (`.seform` e `.procx`), a
+  partir de um **modelo exportado do seu próprio ambiente**, porque ele carrega configurações que variam de
+  empresa para empresa (categoria de tabela, tipo de processo, calendário, situações).
 
 ## Instalação
 
-Requer Python 3.11+, [uv](https://docs.astral.sh/uv/) e um navegador baseado em Chromium (Chrome, Edge ou Brave).
+Requisitos: Python 3.11+, [uv](https://docs.astral.sh/uv/) e um navegador baseado em Chromium
+(Chrome, Edge ou Brave).
 
 ```bash
-git clone <repo> && cd sesuite-mcp
+git clone https://github.com/brayanspagnol/sesuite-mcp.git
+cd sesuite-mcp
 uv sync
 ```
 
-Exemplo de configuração no Claude Code:
+<details open>
+<summary><b>Claude Code</b></summary>
 
 ```bash
 claude mcp add sesuite \
   -e SESUITE_URL=https://se.suaempresa.com.br \
   -- uv --directory /caminho/sesuite-mcp run sesuite-mcp
 ```
+</details>
 
-Variáveis de ambiente:
+<details>
+<summary><b>Claude Desktop / Cursor</b></summary>
+
+```json
+{
+  "mcpServers": {
+    "sesuite": {
+      "command": "uv",
+      "args": ["--directory", "/caminho/sesuite-mcp", "run", "sesuite-mcp"],
+      "env": { "SESUITE_URL": "https://se.suaempresa.com.br" }
+    }
+  }
+}
+```
+</details>
+
+### Configuração
 
 | Variável | Obrigatória | Descrição |
-|---|---|---|
-| `SESUITE_URL` | sim | Endereço do SE Suite, sem barra no final |
-| `SESUITE_BROWSER` | não | Caminho do executável do navegador (ex.: `/usr/bin/brave`) |
-| `SESUITE_BROWSER_CHANNEL` | não | Canal do Playwright quando `SESUITE_BROWSER` não é usado (padrão `chrome`) |
-| `SESUITE_PROFILE_DIR` | não | Pasta do perfil do navegador usado pelo MCP |
+|---|:---:|---|
+| `SESUITE_URL` | ✅ | Endereço do SE Suite, sem barra no final |
+| `SESUITE_BROWSER` | | Caminho do navegador (ex.: `/usr/bin/brave`, `C:\Program Files\...\msedge.exe`) |
+| `SESUITE_BROWSER_CHANNEL` | | Canal do Playwright quando `SESUITE_BROWSER` não é usado (padrão `chrome`) |
+| `SESUITE_PROFILE_DIR` | | Pasta do perfil do navegador do MCP (padrão `~/.cache/sesuite-mcp/profile`) |
+| `SESUITE_DEBUG_PORT` | | Abre a janela com DevTools remoto nessa porta, para diagnóstico |
 
-## Cuidados
+## Ferramentas
 
-- As rotas usadas são internas do SE Suite, não a API pública documentada. Uma atualização do SE Suite pode
-  mudar alguma delas; o MCP falha com a mensagem e o status recebidos em vez de continuar às cegas.
+| Ferramenta | O que faz | Login |
+|---|---|:---:|
+| `se_login` | Abre o navegador e espera você entrar | — |
+| `se_build_form` | Gera um formulário com layout automático a partir de um formulário-modelo | |
+| `se_import_form` | Importa o formulário e salva o export já criado no SE | ✅ |
+| `se_export_process` | Exporta um processo pelo identificador | ✅ |
+| `se_build_process` | Gera um processo com etapas, botões, retornos e fins Finalizado/Cancelado | |
+| `se_import_process` | Importa um processo (valida antes de enviar) | ✅ |
+| `se_release_process` | Libera a revisão do processo | ✅ |
+| `se_start_workflow` | Inicia uma instância de workflow | ✅ |
+| `se_my_tasks` | Lista as etapas pendentes do usuário logado | ✅ |
+| `se_enabled_steps` | Mostra as etapas habilitadas de uma instância e seus botões | ✅ |
+| `se_execute_step` | Executa uma etapa, preenchendo o formulário pelos rótulos | ✅ |
+| `se_document_process` | Documenta um processo em Markdown | |
+| `se_document_form` | Documenta um formulário em Markdown | |
+
+## Exemplo: um chamado completo
+
+```text
+Você: Crie um processo de chamado de TI. O solicitante abre com nome, área, data, prioridade e descrição.
+      A triagem pode atender, devolver ou cancelar. O atendimento registra a resolução e o solicitante
+      valida, podendo reabrir.
+```
+
+O agente usa as ferramentas nesta ordem:
+
+1. `se_build_form` + `se_import_form` → formulário com as seções "Solicitante" e "Atendimento".
+2. `se_build_process` com as etapas:
+
+   ```json
+   [
+     {"name": "Abertura do chamado", "actions": [{"name": "Enviar", "to": "Triagem"}, {"name": "Cancelar", "to": "@cancelado"}]},
+     {"name": "Triagem", "actions": [{"name": "Atender", "to": "Atendimento"},
+                                     {"name": "Devolver ao solicitante", "to": "Abertura do chamado"},
+                                     {"name": "Cancelar", "to": "@cancelado"}]},
+     {"name": "Atendimento", "actions": [{"name": "Resolvido", "to": "Validação do solicitante"}]},
+     {"name": "Validação do solicitante", "actions": [{"name": "Aprovar", "to": "@finalizado"},
+                                                      {"name": "Reabrir", "to": "Atendimento"}]}
+   ]
+   ```
+
+3. `se_import_process` + `se_release_process` → processo publicado.
+4. `se_start_workflow` + `se_execute_step` em cada etapa → instância encerrada como **Finalizado**.
+5. `se_document_process` → documentação do processo em Markdown.
+
+## Compatibilidade
+
+| Item | Situação |
+|---|---|
+| SE Suite 2.2.4 (versão de export 2.02.04) | ✅ validado de ponta a ponta |
+| Outras versões 2.x | ⚠️ não testado; o MCP falha com a mensagem do SE em vez de seguir às cegas |
+| Linux | ✅ testado (Brave) |
+| Windows / macOS | ⚠️ previsto pelo Playwright, ainda não testado |
+
+As rotas usadas são as que a própria interface web do SE Suite usa, não a API pública documentada. Uma
+atualização do SE Suite pode mudar alguma delas; por isso cada resposta inesperada vira erro explicativo.
+
+## Segurança
+
+- O MCP age com as permissões do usuário que fez login: tudo que ele cria fica registrado em seu nome.
+- Senhas e cookies nunca saem do navegador do MCP.
+- Teste primeiro em um ambiente de homologação.
 - Exports reais (`.seform`, `.procx`) podem conter dados da empresa e estão no `.gitignore`.
+
+## Roadmap
+
+- [x] Formulários com layout automático, importados sem o assistente da tela
+- [x] Processos com vários botões, retornos e fins Finalizado/Cancelado
+- [x] Liberação de revisão, início de workflow e execução de etapas
+- [x] Documentação em Markdown
+- [ ] Regras de formulário (mostrar/ocultar, habilitar, obrigatório, preencher, botões e scripts)
+- [ ] Decisões automáticas (gateway com condição em campo)
+- [ ] Raias por equipe e executores por função
+- [ ] Formulários responsivos
+- [ ] Atividades de sistema e subprocessos
+
+## Contribuindo
+
+Issues e pull requests são bem-vindos. Ao relatar um problema, informe a versão do SE Suite (Ajuda →
+Sobre) e a mensagem de erro devolvida pela ferramenta. Nunca anexe exports reais nem dados da sua empresa.
+
+## Licença
+
+Distribuído sob a licença [MIT](LICENSE).
+
+---
+
+<sub>Projeto independente, sem afiliação com a SoftExpert. "SoftExpert" e "SE Suite" são marcas de seus
+respectivos titulares.</sub>
