@@ -6,7 +6,8 @@ from pathlib import Path
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from . import api, designer, docs, form_builder, form_patch, preview, process_builder, revision, security, workflow
+from . import (api, designer, docs, form_builder, form_patch, preview, process_builder, process_patch, revision,
+               security, workflow)
 from . import rules as formrules
 from .api import SEError
 from .browser import Session
@@ -128,6 +129,37 @@ def se_build_process(template_procx: str, form_seform: str, identifier: str, nam
                                         process_mail=process_mail)
     Path(save_to).expanduser().write_bytes(procx.dumps(doc))
     return f"Processo {identifier} gerado em {save_to} com {len(steps)} etapa(s). Importe com se_import_process."
+
+
+@tool
+def se_patch_process(process_procx: str, changes: list[dict], save_to: str, form_seform: str | None = None) -> dict:
+    """Altera um processo exportado (se_export_process) sem gerar de novo: desenho, regras e o resto ficam; só o pedido
+    muda. Serve para processos feitos à mão no SE. Importe o resultado com se_import_process (vira nova revisão do
+    mesmo identificador) e libere com se_release_process. Confira antes com se_preview_process.
+
+    changes (lista, em ordem; etapa = nome ou identificador):
+      {"rename_step": {"Antiga": "Nova"}}  processo gerado pelo MCP troca também o identificador: regras do formulário
+         com {"step": "Antiga"} precisam acompanhar (o aviso lista as que citam).
+      {"set_step": {"Etapa": {"executor": ..., "deadline": ..., "description": ..., "notify": ...}}}  formatos do
+         se_build_process; deadline null tira o prazo; a etapa não muda de raia.
+      {"add_step": {"after": "Etapa", "action": "Botão", "step": {etapa do se_build_process}}}  a saída "action" de
+         after passa a entrar na etapa nova (sem "action": a única saída que não termina o processo); sem "actions", a
+         nova ganha "Avançar" para onde a saída ia. Entra logo abaixo, abrindo espaço. Só atividade.
+      {"remove_step": "Etapa"}  as entradas vão para a saída única dela; recusa se houver mais de um caminho.
+      {"add_action": {"step": "Etapa", "action": {"name": "Cancelar", "to": "@cancelado", "skip_required": true}}}
+      {"remove_action": {"step": "Etapa", "action": "Botão"}}
+      {"rename_action": {"step": "Etapa", "action": "Botão", "name": "Novo"}}
+      {"retarget_action": {"step": "Etapa", "action": "Botão", "to": "Outra etapa"}}
+      {"set_branch": {"decision": "Decisão", "branch": "Sim", "when": {condição do se_build_process}}}
+      {"add_branch": {"decision": "Decisão", "branch": {"name": ..., "when": {...}, "to": ...}}}  entra antes do padrão.
+    form_seform: o formulário do processo (se_export_form); obrigatório para "when", executor por campo e skip_required.
+    Ligação nova: fluxo direto quando passa limpo; retorno, cancelamento ou caminho bloqueado vão por par de links.
+    Recusa, sem gerar nada, o que não for seguro (sobreposição no desenho, referência ao que saiu, nome ambíguo).
+    Devolve o arquivo salvo e os avisos."""
+    doc, warns = process_patch.patch_process(procx.loads(_read(process_procx)), changes,
+                                             seform.loads(_read(form_seform)) if form_seform else None)
+    Path(save_to).expanduser().write_bytes(procx.dumps(doc))
+    return {"saved": save_to, "warnings": warns}
 
 
 @tool

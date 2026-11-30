@@ -155,6 +155,7 @@ Em outros clientes MCP, use o prompt `planejar_processo` e os recursos `sesuite:
 | `se_form_rule` | Grava uma fórmula escrita à mão (ao carregar, salvar, alterar campo, clique) | ✅ |
 | `se_export_process` | Exporta um processo pelo identificador | ✅ |
 | `se_build_process` | Gera um processo com etapas, botões, retornos, decisões automáticas, raias por equipe e fins Finalizado/Cancelado | |
+| `se_patch_process` | Altera um processo exportado (etapas, botões, ramos, executor, prazo) mantendo o desenho | |
 | `se_import_process` | Importa um processo (valida antes de enviar) | ✅ |
 | `se_release_process` | Libera a revisão do processo | ✅ |
 | `se_start_workflow` | Inicia uma instância de workflow | ✅ |
@@ -244,6 +245,7 @@ Feito:
   quem altera o processo (lista de segurança gravada pelo MCP depois do import)
 - [x] Exemplo completo testado no SE: Kanban de demandas ([examples/kanban](examples/kanban))
 - [x] Alterar formulário existente sem refazer o layout (incluir, renomear, tirar campos; regras mantidas)
+- [x] Alterar processo existente por partes (etapa, botão, ramo, executor, prazo), mantendo o desenho
 - [x] Notificações: etapas de mensagem por e-mail, aviso ao executor, alertas de vencimento e atraso, e-mails do
   processo
 - [x] Skill de design visual dos formulários, com o tema nas cores da marca
@@ -253,7 +255,6 @@ Feito:
 Próximos:
 
 - [ ] Listas e grades ligadas a outra tabela em formulários gerados (hoje: grupo de opções)
-- [ ] Alterar processo existente por partes (etapa, executor, botão, decisão)
 - [ ] Executor "gestor do iniciador" validado em execução
 - [ ] Formulários responsivos
 - [ ] Atividades de sistema e subprocessos

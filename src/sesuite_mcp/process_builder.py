@@ -214,6 +214,8 @@ class _Condition:
 
         def expr(c) -> tuple[str, str]:
             if "all" in c or "any" in c:
+                if not isinstance(c.get("all", c.get("any")), list) or not c.get("all", c.get("any")):
+                    raise ValueError(f"decisão: 'all'/'any' precisam de uma lista não vazia: {c}")
                 parts = [expr(x) for x in (c.get("all") or c.get("any"))]
                 t_op, j_op = (E, "&&") if "all" in c else (OU, "||")
                 return (f"({f' {t_op} '.join(p[0] for p in parts)})", f"({f' {j_op} '.join(p[1] for p in parts)})")
@@ -226,6 +228,9 @@ class _Condition:
                 eq = "equals" in c
                 val = lit(c["equals"] if eq else c["not_equals"])
                 return f"{v} {'=' if eq else '<>'} {val}", f"_se{v} {'==' if eq else '!='} {val}"
+            for k in ("in", "not_in"):
+                if k in c and (not isinstance(c[k], list) or not c[k]):
+                    raise ValueError(f"decisão: '{k}' precisa de uma lista não vazia: {c}")
             if "in" in c:
                 vals = [lit(x) for x in c["in"]]
                 return (f"({f' {OU} '.join(f'{v} = {x}' for x in vals)})", f"({' || '.join(f'_se{v} == {x}' for x in vals)})")
@@ -337,6 +342,12 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
     form = seform.form_refs(form_doc)
     if not steps:
         raise ValueError("informe ao menos uma etapa")
+    for s in steps:
+        if not isinstance(s, dict) or not isinstance(s.get("name"), str) or not s["name"].strip():
+            raise ValueError(f"cada etapa precisa ser um objeto com 'name': {s!r}")
+        for a in s.get("actions") or s.get("decision") or []:
+            if not isinstance(a, dict) or not isinstance(a.get("to"), str):
+                raise ValueError(f"'{s['name']}': cada ação ou ramo precisa de 'to': {a!r}")
     names = [s["name"] for s in steps]
     if len(set(names)) != len(names):
         raise ValueError("os nomes das etapas precisam ser únicos")
@@ -365,6 +376,26 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
             if a["to"] not in names and a["to"] not in _END_STATUS:
                 raise ValueError(f"'{s['name']}': destino '{a['to']}' não existe")
         plan.append((s, outs))
+    nexts = {s["name"]: [o["to"] for o in outs] for s, outs in plan}
+    seen, todo = set(), [names[0]]
+    while todo:
+        n = todo.pop()
+        if n in seen or n not in nexts:
+            continue
+        seen.add(n)
+        todo += nexts[n]
+    if lost := [n for n in names if n not in seen]:
+        raise ValueError(f"nenhum caminho leva a: {', '.join(lost)} (aponte uma ação ou ramo para elas)")
+    auto = {s["name"] for s, _ in plan if "decision" in s or "message" in s}
+
+    def loops(n, path):  # decisões e mensagens em laço sem etapa humana giram sem parar
+        if n in path:
+            raise ValueError(f"laço sem etapa de pessoa: {' → '.join([*path[path.index(n):], n])}")
+        for m in nexts.get(n, []):
+            if m in auto:
+                loops(m, [*path, n])
+    for n in auto:
+        loops(n, [])
     sec = {} if security is None else security
     if not isinstance(sec, dict) or set(sec) - SECURITY_KEYS:
         raise ValueError("security aceita só 'manager', 'owner', 'inherit_type' e 'instances'. Quem inicia e quem vê "
@@ -875,7 +906,23 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
         exportFormula=cond.export(T.get("cdproc")),
         teamList={t["cdteam"]: t for t in teams.values()},
         processFormList={form["oidform"]: {**copy.deepcopy(procform_tpl), **form}},
+        # do processo-modelo não vão: recursos (pessoas), entradas e saídas, atributos, SLA e o servidor de e-mail
+        # (só quando há etapa de mensagem, que precisa dele como remetente)
+        resourceList={}, resourceValuesList={}, actresList={}, restypeList={}, actinoutList={}, inoutList={},
+        inouttypeList={}, departmentActInList=[], departmentActOutList=[], structAttribList={}, procAttribList={},
+        adAttribList={}, slaList={},
+        **({} if msgs else {"mailServerList": {}}),
     )
+    # número da instância com máscara própria (a do modelo é de outro processo e dividiria o contador com ele)
+    mask_cd = nid() if isinstance(T.get("processMaskData"), dict) and T["processMaskData"].get("gnmask") else None
+    if mask_cd:
+        P["processMaskData"] = {
+            "gnmask": {**T["processMaskData"]["gnmask"], "cdmask": mask_cd, "idmask": identifier, "nmmask": name[:255],
+                       "nmuserupd": None, "dtinsert": None, "dtupdate": None},
+            "gnmaskfield": [{"fgformat": None, "idfixedvalue": f"{identifier}-", "cdattribute": None, "fgfield": None,
+                             "cdfield": "1", "idformat": None, "fgtype": "4", "nrsequence": "1", "cdmask": mask_cd},
+                            {"fgformat": None, "idfixedvalue": None, "cdattribute": None, "fgfield": None, "cdfield": "2",
+                             "idformat": "00000", "fgtype": "3", "nrsequence": "2", "cdmask": mask_cd}]}
     if msgs:  # corpo dos e-mails, pelo oidmessage do evento
         P["richTextList"] = rich
     if oid_attrs:  # campos usados como destinatário: o import liga pelo idname
@@ -896,6 +943,11 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
         pd["pmactivity"]["fgusetypeaccess"] = "1" if sec["inherit_type"] else "0"
     for k in ("pmactrevision", "pmactivity"):
         P["processData"][k].update(idactivity=identifier, nmactivity=name)
+    for k in ("pmactrevision", "pmprocess"):
+        if "cdsla" in P["processData"].get(k, {}):
+            P["processData"][k].update(cdsla=None, fgsla="0")
+    if mask_cd:
+        P["processData"]["pmactrevision"].update(cdmask=mask_cd, fginstanceidformat="3")
     if description is not None:  # descrição do processo: na revisão e no registro genérico, como nos reais
         P["processData"]["pmactrevision"]["txactivity"] = description
         P["processData"]["pmactivity"]["txactivity"] = description

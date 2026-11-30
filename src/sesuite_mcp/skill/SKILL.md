@@ -172,8 +172,11 @@ liberada. Confirme com o usuário antes de abrir revisão de algo que não seja 
 3. `se_release_form` libera (com `name`, renomeia: o import na revisão não muda o nome). Os processos que usam
    o formulário passam a abrir a revisão nova sem mexer neles.
 
-Processo: para mudar pelo MCP, gere de novo com `se_build_process` e importe com `se_import_process` (o import
-já cria a revisão) e libere com `se_release_process`. `se_open_revision(kind="process")` abre a revisão para
+Processo: para mudar um processo existente (inclusive feito à mão no SE) sem refazer o desenho:
+`se_export_process` → `se_patch_process` (incluir, tirar ou renomear etapa, botão e ramo; executor, prazo, aviso)
+→ `se_preview_process` → `se_import_process` (vira revisão nova) → `se_release_process`. Ao renomear etapa de
+processo gerado pelo MCP, ajuste as regras do formulário com `{"step": ...}`. Processo gerado pelo MCP também pode
+ser refeito com `se_build_process` e importado do mesmo jeito. `se_open_revision(kind="process")` abre a revisão para
 alguém editar na modelagem do SE; com ela aberta o import é recusado até liberar.
 
 ## 7. Documentar e entregar
