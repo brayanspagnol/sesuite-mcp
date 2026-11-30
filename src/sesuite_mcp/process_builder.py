@@ -251,7 +251,7 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
     a etapa vai para o usuário cuja matrícula está no campo (preencha com a regra {"from": "usuario_matricula"});
     com o campo vazio, fica com o fallback. Essas etapas ficam numa raia própria, com o "name" do executor
     (padrão "Responsável").
-    security (argumento): {"manager": {"team": "GES-SE", "name": ...}, "owner": {"team": ...},
+    security (argumento): {"manager": {"team": "TI", "name": ...}, "owner": {"team": ...},
                            "inherit_type": true, "instances": "process" | "starter"}
     manager: gestor do workflow (gestor das instâncias); padrão: a primeira equipe executora (sem nenhuma, fica o
     do modelo). owner: responsável pelo processo (padrão: o do modelo). inherit_type: o processo herda a lista de
