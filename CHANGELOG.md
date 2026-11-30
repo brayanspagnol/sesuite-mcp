@@ -4,6 +4,43 @@ Todas as mudanças relevantes do sesuite-mcp. O formato segue o [Keep a Changelo
 e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/). Antes da 1.0, uma versão menor
 (0.x.0) pode mudar parâmetros de ferramentas.
 
+## [0.3.0] - 2026-11-30
+
+### Adicionado
+
+- `se_patch_process`: altera um processo existente (inclusive feito à mão no SE) sem refazer o desenho: incluir,
+  tirar e renomear etapa, botão e ramo de decisão; trocar executor, prazo e avisos. Importa como revisão nova.
+- Decisões do processo com "maior que" e "menor que" (`gt`/`lt`), convertendo o valor do campo ("1.500,00").
+- Ferramentas anotadas (as que gravam ou excluem e as que só leem) e saída estruturada em todas.
+- Recomendação de usuário técnico para o MCP e recuperação da sessão pelo `se_login`, sem reiniciar o servidor.
+
+### Alterado
+
+- Processo gerado sem os dados do processo-modelo: recursos (pessoas), atributos, SLA, entradas e saídas, e o
+  servidor de e-mail só quando há etapa de mensagem. Cada processo tem a própria numeração de instâncias
+  (`<identificador>-00001`) em vez de dividir a do modelo.
+- Validação do fluxo antes de gerar: etapa inalcançável, laço sem etapa de pessoa, condição com lista vazia, ação
+  sem destino.
+- `se_form_rules` compila todas as regras antes de gravar qualquer uma e exporta o formulário uma vez só;
+  "alterar" e "clique" no mesmo campo viram uma fórmula só.
+- `se_set_process_security` recusa deixar a lista do processo sem ninguém com "alterar" (`allow_lockout` para
+  forçar) e preserva as linhas que não regrava (área, cargo), devolvidas em `untouched`.
+- `se_release_process` confere que a revisão foi mesmo liberada e devolve o motivo da recusa.
+- Exports validados antes de gravar em disco; `se_update_form_layout` devolve as chaves repetidas.
+
+### Corrigido
+
+- Queda de sessão: detectada de forma uniforme (o SE responde 403 vazio, telas legadas "php-gen-error") e o
+  keepalive se ajusta ao tempo de inatividade do SE (que pode ser de poucos minutos) e não para quando a aba do
+  workspace fecha.
+- Decisão numérica seguia sempre o caminho padrão.
+- Equipe com identificador "iniciador", "gestor" ou "cancelamento" se misturava com as raias especiais.
+
+### Conhecido
+
+- O export (`se_export_process`) do processo de teste passou a falhar no SE sem detalhe; outros processos
+  exportam normalmente. Em investigação.
+
 ## [0.2.1] - 2026-11-30
 
 ### Corrigido
@@ -72,6 +109,7 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 - Liberação de revisão, início de workflow, tarefas e execução de etapas.
 - Documentação em Markdown de processos e formulários; guia do agente (skill, prompt e recursos MCP).
 
+[0.3.0]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/brayanspagnol/sesuite-mcp/releases/tag/v0.1.0

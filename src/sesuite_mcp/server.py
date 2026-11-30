@@ -2,9 +2,11 @@
 import functools
 import inspect
 from pathlib import Path
+from typing import Any
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
 
 from . import (api, designer, docs, form_builder, form_patch, preview, process_builder, process_patch, revision,
                security, workflow)
@@ -23,7 +25,10 @@ mcp = MCPServer("sesuite", instructions=(
     "atualize no lugar (se_update_form_layout; reimportar o processo cria nova revisão). Para alterar um "
     "formulário existente: se_open_revision(kind='form'), mudanças (se_form_rules, se_update_form_layout ou "
     "se_import_form com into_form) e se_release_form. Confirme com o usuário antes de criar tarefas para equipes "
-    "reais e antes de abrir revisão de formulário ou processo que não seja de teste."))
+    "reais e antes de abrir revisão de formulário ou processo que não seja de teste. Para mudar um processo "
+    "existente sem refazer o desenho: se_export_process, se_patch_process, se_import_process, se_release_process. "
+    "Se uma ferramenta disser que a sessão do SE caiu, peça ao usuário para entrar de novo na janela do MCP e chame "
+    "se_login (não reinicie o servidor)."))
 _session: Session | None = None
 
 
@@ -41,8 +46,34 @@ def _read(path: str) -> bytes:
     return p.read_bytes()
 
 
-def tool(fn):
+def _save_export(data: bytes, path: str | Path) -> Path:
+    """Grava um export do SE só se for um .seform/.procx de verdade (sessão caída ou item excluído devolvem HTML ou
+    um formulário vazio, que sobrescreveriam o arquivo bom)."""
+    dest = Path(path).expanduser()
+    try:
+        if data[:2] == b"\x1f\x8b":  # .procx é gzip; .seform, zip
+            procx.processes(procx.loads(data))[0]
+        else:
+            doc = seform.loads(data)
+            if not doc["form"].get("formData"):
+                raise ValueError("formulário vazio (excluído ou sem permissão?)")
+            seform.form_refs(doc)
+    except Exception as e:
+        raise SEError(f"o SE não devolveu um .seform/.procx válido ({type(e).__name__}: {e}); nada foi gravado em "
+                      f"{dest}") from e
+    dest.write_bytes(data)
+    return dest
+
+
+READ_ONLY = ToolAnnotations(read_only_hint=True)  # não muda nada no SE (pode gravar arquivo local)
+DESTRUCTIVE = ToolAnnotations(destructive_hint=True)
+
+
+def tool(fn=None, *, annotations: ToolAnnotations | None = None):
     """Registra a ferramenta e devolve as falhas conhecidas como mensagem legível para o agente."""
+    if fn is None:
+        return functools.partial(tool, annotations=annotations)
+
     @functools.wraps(fn)
     async def wrapper(*args, **kwargs):
         try:
@@ -52,19 +83,23 @@ def tool(fn):
             raise ToolError(str(e)) from e
         except Exception as e:  # sem isso o SDK devolve só "Error executing tool", sem a causa
             raise ToolError(f"{type(e).__name__}: {e}") from e
-    return mcp.tool()(wrapper)
+    return mcp.tool(annotations=annotations)(wrapper)
 
 
 @tool
 async def se_login(timeout_seconds: int = 600) -> str:
-    """Abre o navegador do SE Suite e espera o usuário fazer login. Necessário antes das ferramentas online."""
+    """Abre o navegador do SE Suite (ou reaproveita a janela aberta) e espera o usuário fazer login. Necessário antes
+    das ferramentas online. Use também quando uma ferramenta disser que a sessão caiu: a janela volta para a tela de
+    login, sem reiniciar o servidor."""
     s = session()
     if await s.wait_login(timeout_seconds):
         return f"Sessão ativa em {s.base_url}."
-    return "O login não foi concluído a tempo. Peça ao usuário para entrar na janela aberta e tente de novo."
+    return ("O login não foi concluído a tempo. Peça ao usuário para entrar na janela do MCP e tente de novo. Se o SE "
+            "perguntar 'Usuário conectado. Deseja desconectar?', confirmar derruba a sessão desse mesmo usuário no "
+            "outro navegador.")
 
 
-@tool
+@tool(annotations=READ_ONLY)
 async def se_export_process(identifier: str, save_to: str) -> str:
     """Exporta um processo (pelo identificador, ex.: FL COR-057) para um arquivo .procx."""
     info = await workflow.process_info(session(), identifier)
@@ -72,11 +107,11 @@ async def se_export_process(identifier: str, save_to: str) -> str:
     dest = Path(save_to).expanduser()
     if dest.is_dir():
         dest = dest / name
-    dest.write_bytes(data)
+    _save_export(data, dest)
     return f"Exportado {identifier} em {dest}."
 
 
-@tool
+@tool(annotations=READ_ONLY)
 def se_build_process(template_procx: str, form_seform: str, identifier: str, name: str,
                      steps: list[dict | str], save_to: str, description: str | None = None,
                      security: dict | None = None, process_mail: dict | None = None) -> str:
@@ -131,8 +166,9 @@ def se_build_process(template_procx: str, form_seform: str, identifier: str, nam
     return f"Processo {identifier} gerado em {save_to} com {len(steps)} etapa(s). Importe com se_import_process."
 
 
-@tool
-def se_patch_process(process_procx: str, changes: list[dict], save_to: str, form_seform: str | None = None) -> dict:
+@tool(annotations=READ_ONLY)
+def se_patch_process(process_procx: str, changes: list[dict], save_to: str,
+                     form_seform: str | None = None) -> dict[str, Any]:
     """Altera um processo exportado (se_export_process) sem gerar de novo: desenho, regras e o resto ficam; só o pedido
     muda. Serve para processos feitos à mão no SE. Importe o resultado com se_import_process (vira nova revisão do
     mesmo identificador) e libere com se_release_process. Confira antes com se_preview_process.
@@ -162,7 +198,7 @@ def se_patch_process(process_procx: str, changes: list[dict], save_to: str, form
     return {"saved": save_to, "warnings": warns}
 
 
-@tool
+@tool(annotations=DESTRUCTIVE)
 async def se_import_process(path: str) -> str:
     """Importa um .procx no SE Suite. O processo entra em revisão; libere com se_release_process."""
     data = _read(path)
@@ -171,33 +207,34 @@ async def se_import_process(path: str) -> str:
     return f"Import {r['status']}."
 
 
-@tool
-async def se_release_process(identifier: str) -> dict:
-    """Libera a revisão do processo (o mesmo que 'Aceitar revisão'), deixando-o pronto para instanciar."""
+@tool(annotations=DESTRUCTIVE)
+async def se_release_process(identifier: str) -> dict[str, Any]:
+    """Libera a revisão em andamento do processo (o mesmo que 'Aceitar revisão'), deixando-o pronto para instanciar.
+    Confere na tela que a revisão saiu de andamento; recusa do SE vira erro com a mensagem dele."""
     return await workflow.release_process(session(), identifier)
 
 
-@tool
-async def se_start_workflow(process_id: str, title: str) -> dict:
+@tool(annotations=DESTRUCTIVE)
+async def se_start_workflow(process_id: str, title: str) -> dict[str, Any]:
     """Inicia uma instância de workflow do processo. Devolve o número da instância e a record_key."""
     return await api.start_workflow(session(), process_id, title)
 
 
-@tool
+@tool(annotations=READ_ONLY)
 async def se_my_tasks() -> list[dict]:
     """Etapas de workflow pendentes para o usuário logado (record_key e código da etapa)."""
     return await workflow.my_tasks(session())
 
 
-@tool
+@tool(annotations=READ_ONLY)
 async def se_enabled_steps(record_key: str) -> list[dict]:
     """Etapas habilitadas de uma instância, com as ações (botões) disponíveis."""
     return await workflow.enabled_steps(session(), record_key)
 
 
-@tool
+@tool(annotations=DESTRUCTIVE)
 async def se_execute_step(record_key: str, step: str | None = None, action: str = "Avançar",
-                          values: dict[str, str | bool | int | float] | None = None, ui: bool = True) -> dict:
+                          values: dict[str, str | bool | int | float] | None = None, ui: bool = True) -> dict[str, Any]:
     """Executa uma etapa habilitada da instância pela tela da tarefa (iframe invisível, sem abrir aba): as regras
     do formulário rodam (carregar, alterar, salvar) e os obrigatórios são validados como no botão. Recusa do SE
     vira erro com a mensagem (ex.: "O campo [Prazo] deve ser preenchido.") e nada é gravado; campo só leitura
@@ -212,7 +249,7 @@ async def se_execute_step(record_key: str, step: str | None = None, action: str 
     return await workflow.execute_step(session(), record_key, step, action, values, ui)
 
 
-@tool
+@tool(annotations=READ_ONLY)
 def se_build_form(template_seform: str, idform: str, name: str, table: str, sections: list[dict], save_to: str,
                   header_fields: list[dict] | None = None, width: int = 900, theme: dict | None = None) -> str:
     """Gera (sem importar) um formulário no padrão visual dos formulários grandes do SE.
@@ -246,7 +283,7 @@ def se_build_form(template_seform: str, idform: str, name: str, table: str, sect
     return f"Formulário {idform} gerado em {save_to}. Confira com se_preview_form e importe com se_import_form."
 
 
-@tool
+@tool(annotations=READ_ONLY)
 def se_preview_form(path: str, save_to: str, theme: dict | None = None) -> str:
     """Gera uma página HTML com o desenho do formulário (.seform), na posição e tamanho de cada item, sem acessar
     o SE. Use para revisar o layout de um formulário gerado ou exportado antes de importar ou atualizar."""
@@ -254,7 +291,7 @@ def se_preview_form(path: str, save_to: str, theme: dict | None = None) -> str:
     return f"Prévia salva em {save_to}."
 
 
-@tool
+@tool(annotations=READ_ONLY)
 def se_preview_process(path: str, save_to: str) -> str:
     """Desenha um processo (.procx gerado ou exportado) em HTML/SVG: raias, etapas, decisões, links e fluxos nas
     posições gravadas, sem acessar o SE. Use para revisar o desenho antes de importar."""
@@ -262,24 +299,25 @@ def se_preview_process(path: str, save_to: str) -> str:
     return f"Desenho salvo em {save_to}."
 
 
-@tool
-async def se_update_form_layout(form_seform: str, new_layout_seform: str) -> dict:
+@tool(annotations=DESTRUCTIVE)
+async def se_update_form_layout(form_seform: str, new_layout_seform: str) -> dict[str, Any]:
     """Aplica um layout novo a um formulário que já existe no SE, sem criar outro formulário.
 
-    form_seform: o export do formulário existente (salvo por se_import_form). new_layout_seform: o mesmo formulário
-    gerado de novo por se_build_form, com os mesmos identificadores de campos e seções. Posição, tamanho e fonte
-    são gravados pelo designer do próprio SE; o formulário precisa estar em revisão (se_open_revision). Itens
-    novos não são criados: para incluir, renomear ou tirar campos use se_patch_form.
+    form_seform: o export do formulário existente (salvo por se_import_form); é SOBRESCRITO com o export depois da
+    gravação (copie antes se precisar do anterior). new_layout_seform: o mesmo formulário gerado de novo por
+    se_build_form, com os mesmos identificadores de campos e seções. Posição, tamanho e fonte são gravados pelo
+    designer do próprio SE; o formulário precisa estar em revisão (se_open_revision). Itens novos não são criados:
+    para incluir, renomear ou tirar campos use se_patch_form. Itens sem identificador com o mesmo rótulo não dá
+    para distinguir: ficam onde estão e voltam em repeated_keys.
     """
     refs = seform.form_refs(seform.loads(_read(form_seform)))
     r = await designer.update_layout(session(), refs["revisionformoid"], seform.loads(_read(new_layout_seform)))
-    data = await api.export_form(session(), refs["revisionformoid"], refs["oidentity"])
-    Path(form_seform).expanduser().write_bytes(data)
+    _save_export(await api.export_form(session(), refs["revisionformoid"], refs["oidentity"]), form_seform)
     return {**r, "saved": form_seform}
 
 
-@tool
-async def se_import_form(path: str, save_imported_to: str, into_form: str | None = None) -> dict:
+@tool(annotations=DESTRUCTIVE)
+async def se_import_form(path: str, save_imported_to: str, into_form: str | None = None) -> dict[str, Any]:
     """Importa um .seform e salva o export do formulário já gravado no SE (use esse arquivo em
     se_build_process, se_form_rules e se_document_form).
 
@@ -299,13 +337,12 @@ async def se_import_form(path: str, save_imported_to: str, into_form: str | None
             raise SEError(f"o formulário {into_form} não tem revisão em edição: abra com se_open_revision")
         into = {"oidrevisionform": form["oidrevisionform"], "oidentity": form["oidentity"]}
     r = await api.import_form(s, seform.loads(_read(path)), into)
-    data = await api.export_form(s, r["oidrevisionform"], r["oidentity"])
-    Path(save_imported_to).expanduser().write_bytes(data)
+    _save_export(await api.export_form(s, r["oidrevisionform"], r["oidentity"]), save_imported_to)
     return {**r, "saved": save_imported_to}
 
 
-@tool
-def se_patch_form(form_seform: str, changes: list[dict], save_to: str) -> dict:
+@tool(annotations=READ_ONLY)
+def se_patch_form(form_seform: str, changes: list[dict], save_to: str) -> dict[str, Any]:
     """Altera um formulário exportado sem gerar de novo: o layout (inclusive o feito à mão no SE) e as regras ficam.
 
     form_seform: export da revisão em edição (se_open_revision com save_to, ou se_export_form). Não acessa o SE:
@@ -328,18 +365,18 @@ def se_patch_form(form_seform: str, changes: list[dict], save_to: str) -> dict:
     return {"saved": save_to, "warnings": warnings}
 
 
-@tool
-async def se_export_form(identifier: str, save_to: str) -> dict:
+@tool(annotations=READ_ONLY)
+async def se_export_form(identifier: str, save_to: str) -> dict[str, Any]:
     """Exporta um formulário existente (pelo identificador) para .seform: a revisão em edição, se houver, senão
     a vigente. Use o arquivo em se_form_rules, se_update_form_layout, se_document_form e se_build_process."""
     s = session()
     form = await revision.find_form(s, identifier)
-    Path(save_to).expanduser().write_bytes(await api.export_form(s, form["oidrevisionform"], form["oidentity"]))
+    _save_export(await api.export_form(s, form["oidrevisionform"], form["oidentity"]), save_to)
     return {k: form[k] for k in ("idform", "nmform", "status", "editing", "cdrevision")} | {"saved": save_to}
 
 
-@tool
-async def se_open_revision(kind: str, identifier: str, save_to: str | None = None) -> dict:
+@tool(annotations=DESTRUCTIVE)
+async def se_open_revision(kind: str, identifier: str, save_to: str | None = None) -> dict[str, Any]:
     """Abre uma revisão nova de um formulário ou processo homologado (o botão "Revisar" do SE); se já houver uma
     em edição, usa a mesma. A versão vigente continua valendo até a nova ser liberada.
 
@@ -357,13 +394,13 @@ async def se_open_revision(kind: str, identifier: str, save_to: str | None = Non
     form = await revision.open_form_revision(s, identifier)
     out = {k: form[k] for k in ("idform", "nmform", "cdrevision", "opened")}
     if save_to:
-        Path(save_to).expanduser().write_bytes(await api.export_form(s, form["oidrevisionform"], form["oidentity"]))
+        _save_export(await api.export_form(s, form["oidrevisionform"], form["oidentity"]), save_to)
         out["saved"] = save_to
     return out
 
 
-@tool
-async def se_delete(kind: str, identifier: str, justification: str = "Excluído pelo sesuite-mcp") -> dict:
+@tool(annotations=DESTRUCTIVE)
+async def se_delete(kind: str, identifier: str, justification: str = "Excluído pelo sesuite-mcp") -> dict[str, Any]:
     """EXCLUI de verdade, sem volta: kind "instance" (identifier = record_key da instância, ver se_my_tasks ou o
     retorno de se_start_workflow; exige justificativa e a permissão de excluir instâncias), "process" (pelo
     identificador; o SE recusa se ainda houver instâncias: exclua-as antes) ou "form" (pelo identificador; o SE
@@ -379,15 +416,16 @@ async def se_delete(kind: str, identifier: str, justification: str = "Excluído 
     raise ValueError('kind deve ser "instance", "process" ou "form"')
 
 
-@tool
-async def se_process_security(identifier: str) -> dict:
+@tool(annotations=READ_ONLY)
+async def se_process_security(identifier: str) -> dict[str, Any]:
     """Lista de segurança do processo: quem inicia e vê as instâncias ("controls") e quem acessa o processo
-    ("process"), com tipo de acesso e perfis. A saída serve de entrada para se_set_process_security."""
+    ("process"), com tipo de acesso e perfis. "entries" serve de entrada para se_set_process_security; linhas que
+    ela não sabe regravar (área, cargo, perfil com controles desconhecidos) vêm em "untouched" e não são mexidas."""
     return await security.process_security(session(), identifier)
 
 
-@tool
-async def se_set_process_security(identifier: str, entries: list[dict]) -> dict:
+@tool(annotations=DESTRUCTIVE)
+async def se_set_process_security(identifier: str, entries: list[dict], allow_lockout: bool = False) -> dict[str, Any]:
     """Troca a lista de segurança do processo (grava na hora, sem revisão; vale para o processo e novas instâncias).
 
     entries: [{"team": "<equipe>", "controls": ["iniciar", "visualizar"], "process": ["visualizar"]},
@@ -399,20 +437,22 @@ async def se_set_process_security(identifier: str, entries: list[dict]) -> dict:
     conhecimento, revisar, imprimir, cancelar, salvar_localmente.
     Cada lista só muda se alguma entrada a citar; a herança do tipo de processo é desligada se estiver ligada.
     Mantenha na lista a equipe de quem administra o processo com "alterar" em "process", senão ninguém mais
-    altera a segurança. O retorno diz se o usuário logado ainda consegue iniciar (startable_by_me).
+    altera a segurança: trocar "process" sem nenhum "alterar" é recusado, a não ser com allow_lockout=true
+    (só com pedido explícito do usuário). As linhas "untouched" de se_process_security ficam como estão.
+    O retorno diz se o usuário logado ainda consegue iniciar (startable_by_me).
     Confirme com o usuário antes de usar em processo que não seja de teste."""
-    return await security.set_process_security(session(), identifier, entries)
+    return await security.set_process_security(session(), identifier, entries, allow_lockout)
 
 
-@tool
-async def se_modeling_access() -> dict:
+@tool(annotations=READ_ONLY)
+async def se_modeling_access() -> dict[str, Any]:
     """Diz se o usuário logado tem acesso às telas de modelagem de processo (PM022) e de formulário (FO005).
     Sem acesso, o import vai falhar; com acesso, a operação ainda depende do perfil do usuário."""
     return await security.modeling_menus(session())
 
 
-@tool
-async def se_release_form(identifier: str, name: str | None = None) -> dict:
+@tool(annotations=DESTRUCTIVE)
+async def se_release_form(identifier: str, name: str | None = None) -> dict[str, Any]:
     """Libera a revisão em edição do formulário (o mesmo que "Aceitar revisão" > Confirmar). Os processos que
     usam o formulário passam a abrir a revisão nova nas próximas etapas. name: novo nome do formulário (o import
     na revisão não muda o nome)."""
@@ -420,7 +460,7 @@ async def se_release_form(identifier: str, name: str | None = None) -> dict:
     return {k: form[k] for k in ("idform", "nmform", "status", "cdrevision")}
 
 
-@tool
+@tool(annotations=DESTRUCTIVE)
 async def se_form_rules(form_seform: str, rules: list[dict], dry_run: bool = False) -> list[dict]:
     """Cria as regras do formulário a partir de uma descrição declarativa (sem escrever fórmula).
 
@@ -448,7 +488,9 @@ async def se_form_rules(form_seform: str, rules: list[dict], dry_run: bool = Fal
     mesmo nome); seções pelo "id". Grupo de opções: compare pelo texto da opção ("equals": "Outros") e
     "alterar" vale para o clique em qualquer opção. Lista já existente no formulário: lida com VALORLISTA e
     aceita ações (exibir, exigir...), mas não "fill".
-    Regras do mesmo evento/campo viram uma fórmula só, que substitui a anterior do evento.
+    Regras do mesmo evento/campo viram uma fórmula só, que substitui a anterior do evento ("alterar" e "clique" na
+    mesma caixa de seleção ou opção são o mesmo evento do SE). Todas passam pelo compilador do SE antes de gravar:
+    se uma não compila, nenhuma é gravada.
     Matriz por etapa (item da mesma lista, sem "on", na ordem do processo): {"stages": {"Backlog": {"edit":
     ["secPlanejamento"], "require": ["prazo"]}, ...}, "readonly_others": true, "hide_future": true} — a etapa
     edita só as suas seções, as anteriores ficam só leitura e as seguintes ocultas; regras "carregar" depois dela
@@ -459,15 +501,12 @@ async def se_form_rules(form_seform: str, rules: list[dict], dry_run: bool = Fal
     built = formrules.build_rules(doc, rules)
     if dry_run:
         return built
-    out = []
-    for r in built:
-        res = await formrules.save_rule(session(), doc, r["event"], r["source"], r["field"], r["item"])
-        out.append({**res, "source": r["source"]})
-    return out
+    saved = await formrules.save_rules(session(), doc, built)
+    return [{**res, "source": r["source"]} for res, r in zip(saved, built)]
 
 
-@tool
-async def se_form_rule(form_seform: str, event: str, rule: str, field: str | None = None) -> dict:
+@tool(annotations=DESTRUCTIVE)
+async def se_form_rule(form_seform: str, event: str, rule: str, field: str | None = None) -> dict[str, Any]:
     """Cria ou substitui uma regra escrita na linguagem de fórmulas do SE (para o que se_form_rules não cobre).
 
     form_seform: o arquivo salvo por se_import_form. event: "carregar" (ao abrir), "salvar" (antes de gravar;
@@ -492,13 +531,13 @@ async def se_form_rule(form_seform: str, event: str, rule: str, field: str | Non
     return await formrules.save_rule(session(), seform.loads(_read(form_seform)), event, rule, field)
 
 
-@tool
+@tool(annotations=READ_ONLY)
 def se_document_process(path: str) -> str:
     """Gera a documentação em Markdown de um processo exportado (.procx)."""
     return docs.process_markdown(procx.loads(_read(path)))
 
 
-@tool
+@tool(annotations=READ_ONLY)
 def se_document_form(path: str) -> str:
     """Gera a documentação em Markdown de um formulário exportado (.seform)."""
     return docs.form_markdown(seform.loads(_read(path)))

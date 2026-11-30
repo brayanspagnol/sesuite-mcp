@@ -19,7 +19,7 @@ from . import api
 from .api import SEError
 from .browser import Session
 from .formats import seform
-from .workflow import legacy_prefix
+from .workflow import _alerts, legacy_prefix
 
 EVENTS = {"carregar": 5, "alterar": 2, "clique": 4, "salvar": 6}
 CHANGE_EVENT = {seform.CHECKBOX: 4, seform.RADIO: 4, seform.SELECT: 3, "18": 3, "19": 3}  # caixa de seleção e opção usam clique; listas, "ao selecionar"
@@ -414,12 +414,18 @@ class _Formula:
         return "\n".join(["// gerado pelo sesuite-mcp", *self.pre, "", *self.body, "RETORNO VERDADEIRO"])
 
 
+def _code(event: str, item: dict | None) -> int:
+    """Código do evento no SE: "alterar" em caixa de seleção ou opção é o clique (4); em lista, "ao selecionar" (3)."""
+    return CHANGE_EVENT.get(item["type"], 2) if event == "alterar" else EVENTS[event]
+
+
 def build_rules(doc: dict, rules: list[dict]) -> list[dict]:
     """Regras declarativas -> uma fórmula por evento/item: [{"event", "field", "item", "source"}].
-    "alterar" num grupo de opções vira a mesma fórmula no clique de cada opção.
+    "alterar" num grupo de opções vira a mesma fórmula no clique de cada opção; "alterar" e "clique" na mesma caixa
+    de seleção ou opção são o mesmo evento do SE e viram uma fórmula só.
     A matriz por etapa ({"stages": ...}) entra no "carregar", na posição em que aparece na lista."""
     table, items = _items(doc)
-    groups: dict[tuple, tuple[_Formula, list[dict]]] = {}
+    groups: dict[tuple, tuple[_Formula, list[dict], str]] = {}
     for r in rules:
         event = r.get("on", "carregar" if "stages" in r else None)
         if "stages" in r and event != "carregar":
@@ -430,12 +436,12 @@ def build_rules(doc: dict, rules: list[dict]) -> list[dict]:
         if event in ("alterar", "clique") and not field:
             raise ValueError(f"o evento '{event}' precisa de 'field': {r}")
         targets = _group(items, _find(items, field)) if field else [None]
-        key = (event, targets[0]["column"] or targets[0]["oid"] if field else None)
-        f, _ = groups.setdefault(key, (_Formula(table, items), targets))
+        key = (_code(event, targets[0]), targets[0]["column"] or targets[0]["oid"] if field else None)
+        f, _, _ = groups.setdefault(key, (_Formula(table, items), targets, event))
         f.field = field
         f.add(r)
     return [{"event": e, "field": f.field, "item": t and t["oid"], "source": f.text()}
-            for (e, _), (f, targets) in groups.items() for t in targets]
+            for f, targets, e in groups.values() for t in targets]
 
 
 def decode(text: str, doc: dict | None = None) -> str:
@@ -495,28 +501,17 @@ async def save_rule(s: Session, form_doc: dict, event: str, source: str, field: 
                     item_oid: str | None = None) -> dict:
     """Cria ou substitui a fórmula do evento (carregar | salvar | alterar <campo> | clique <botão>).
     item_oid escolhe o item exato (ex.: uma opção de um grupo); senão o item é achado por field."""
-    if event not in EVENTS:
-        raise ValueError(f"evento deve ser um de {sorted(EVENTS)}")
-    if event in ("alterar", "clique") and not (field or item_oid):
-        raise ValueError(f"o evento '{event}' precisa do campo")
-    items = _items(form_doc)[1]
-    item = (next(i for i in items if i["oid"] == item_oid) if item_oid else _find(items, field)) \
-        if event in ("alterar", "clique") else None
-    code = CHANGE_EVENT.get(item["type"], 2) if event == "alterar" else EVENTS[event]
-    item = item and item["oid"]
-    refs = seform.form_refs(form_doc)
-    rev, ent = refs["revisionformoid"], refs["oidentity"]
-    # regra que já existe para o mesmo evento/campo é substituída, não duplicada
-    current = seform.loads(await api.export_form(s, rev, ent))["form"]
-    events = current["efstructformEventList"]
-    existing = next((e for e in (events.values() if isinstance(events, dict) else events)
-                     if str(e["fgevent"]) == str(code) and (e.get("oidstructform") or None) == item), None)
+    return (await save_rules(s, form_doc, [{"event": event, "source": source, "field": field, "item": item_oid}]))[0]
+
+
+async def _compile(s: Session, rev: str, ent: str, code: int, item: str | None, existing: dict | None,
+                   source: str) -> tuple[str, list[str]]:
+    """Abre o editor do evento e passa o texto pelo compilador do SE; devolve a URL de gravação e o compilado."""
     cdformula, event_oid = (existing["cdformula"], existing["oid"]) if existing else ("", "")
     q = {"cdprod": "49", "cdformula": cdformula, "oidstructform": item or "", "oidrevisionform": rev,
          "classname": "formeditor", "idfield": str(code), "cdfield": f"{code},{cdformula},{event_oid},{item or ''},{rev}",
          "view": "2"}
     pre = f"{await legacy_prefix(s)}generic/gn_editor/1.0/"
-    # o mesmo que o botão Salvar do editor (saveForm): compilador do servidor, depois a gravação da fórmula
     page = (await s.request("GET", f"{pre}editor_frame.php?{up.urlencode(q)}"))["body"]
     form, action = re.search(r'<form id="f" name="f" action="([^"]+)"', page), re.search(r'var action = "(\d+)"', page)
     if not (form and action):
@@ -527,10 +522,51 @@ async def save_rule(s: Session, form_doc: dict, event: str, source: str, field: 
     parts = r["body"].split("$#$")  # sucesso: 5 partes; recusa: mensagem e "Linha - N"
     if len(parts) != 5:
         raise SEError("compilador do SE: " + (" ".join(parts[:2]).strip() or f"resposta vazia (HTTP {r['status']})").replace("\n", " "))
-    saved = await s.request("POST", f"{pre}{form.group(1)}&editorview=horizontal&type=2",
-                            form={"txformula": parts[2], "txcompiled": parts[1], "debugFunctions": ""})
-    cd = re.search(r"&cdformula=(\d+)&'", saved["body"])  # a resposta recarrega o editor com a fórmula nova
-    if saved["status"] != 200 or not cd:
-        alert = re.search(r"alert\(['\"]([^'\"]{3,300})", saved["body"])
-        raise SEError(f"o SE não gravou a fórmula: {alert.group(1) if alert else 'HTTP ' + str(saved['status'])}")
-    return {"event": event, "field": field, "cdformula": cd.group(1), "replaced": bool(existing)}
+    return f"{pre}{form.group(1)}&editorview=horizontal&type=2", parts
+
+
+async def save_rules(s: Session, form_doc: dict, rules: list[dict]) -> list[dict]:
+    """Grava regras [{"event", "source", "field", "item"}] (como build_rules devolve), cada uma criando ou substituindo
+    a fórmula do seu evento/item. Todas passam pelo compilador do SE antes de a primeira ser gravada: se alguma não
+    compila, nada é gravado. O formulário é exportado uma vez só, para achar as fórmulas que já existem."""
+    items = _items(form_doc)[1]
+    targets = []
+    for r in rules:
+        event, field, item_oid = r["event"], r.get("field"), r.get("item")
+        if event not in EVENTS:
+            raise ValueError(f"evento deve ser um de {sorted(EVENTS)}")
+        if event in ("alterar", "clique") and not (field or item_oid):
+            raise ValueError(f"o evento '{event}' precisa do campo")
+        item = (next(i for i in items if i["oid"] == item_oid) if item_oid else _find(items, field)) \
+            if event in ("alterar", "clique") else None
+        targets.append((_code(event, item), item and item["oid"]))
+    if len(set(targets)) != len(targets):
+        raise ValueError("duas regras para o mesmo evento do SE no mesmo item: junte numa só (cada evento guarda uma fórmula)")
+    refs = seform.form_refs(form_doc)
+    rev, ent = refs["revisionformoid"], refs["oidentity"]
+    events = seform.loads(await api.export_form(s, rev, ent))["form"]["efstructformEventList"]
+    events = list(events.values() if isinstance(events, dict) else events)
+    # regra que já existe para o mesmo evento/campo é substituída, não duplicada
+    existing = [next((e for e in events if str(e["fgevent"]) == str(code) and (e.get("oidstructform") or None) == item),
+                     None) for code, item in targets]
+    name = lambda r: f"{r['event']} {r.get('field') or ''}".strip()
+    errors = []
+    for r, (code, item), ex in zip(rules, targets, existing):
+        try:
+            await _compile(s, rev, ent, code, item, ex, r["source"])
+        except SEError as e:
+            errors.append(f"{name(r)}: {e}")
+    if errors:
+        raise SEError("nada foi gravado; não compilam: " + " | ".join(dict.fromkeys(errors)))  # opções de um grupo repetem
+    out = []
+    for r, (code, item), ex in zip(rules, targets, existing):
+        # de novo logo antes de gravar: editor, compilador e gravação em sequência, como o botão Salvar do editor
+        url, parts = await _compile(s, rev, ent, code, item, ex, r["source"])
+        saved = await s.request("POST", url, form={"txformula": parts[2], "txcompiled": parts[1], "debugFunctions": ""})
+        cd = re.search(r"&cdformula=(\d+)&'", saved["body"])  # a resposta recarrega o editor com a fórmula nova
+        if saved["status"] != 200 or not cd:
+            why = " ".join(_alerts(saved["body"])) or f"HTTP {saved['status']}"
+            done = f"; já gravadas: {[name(x) for x in rules[:len(out)]]}" if out else ""
+            raise SEError(f"o SE não gravou a fórmula de '{name(r)}': {why}{done}")
+        out.append({"event": r["event"], "field": r.get("field"), "cdformula": cd.group(1), "replaced": bool(ex)})
+    return out

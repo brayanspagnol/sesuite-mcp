@@ -103,23 +103,37 @@ async def process_security(s: Session, identifier: str) -> dict:
     """Lista de segurança do processo, no formato aceito por set_process_security (mais tipo, nome e perfis)."""
     info = await process_info(s, identifier)
     scr = await _screen(s, info["cdactivity"], edit=False)
-    return {"process": identifier, "cdproc": info["cdactivity"], "inherit_type": scr["inherit_type"],
-            "entries": await _entries(s, scr)}
+    entries, untouched = await _entries(s, scr)
+    out = {"process": identifier, "cdproc": info["cdactivity"], "inherit_type": scr["inherit_type"],
+           "entries": entries, "untouched": untouched}
+    if untouched:
+        out["warning"] = ("as linhas de 'untouched' (tipo de acesso que o MCP não grava, como área ou cargo, ou perfil "
+                          "com controles que ele não conhece) ficam fora de 'entries'; set_process_security não mexe nelas")
+    return out
 
 
-async def _entries(s: Session, scr: dict) -> list[dict]:
-    entries = {}
+def _known(row: dict, profiles: dict, kind: str) -> bool:
+    """Linha que set_process_security sabe regravar: tipo de acesso gravável e perfil só com controles conhecidos."""
+    ctrls = profiles.get(row["cdprofile"], {}).get("controls")
+    return row["fgaccesstype"] in _TYPES and bool(ctrls) and set(ctrls) <= set(_CTRL[kind].values())
+
+
+async def _entries(s: Session, scr: dict) -> tuple[list[dict], list[dict]]:
+    entries, untouched = {}, []
     for key, kind in _LISTS.items():
         lst = scr["lists"][kind]
         profiles = await _profiles(s, kind, lst["zoom"])
         for r in lst["rows"]:
-            who = _TYPES.get(r["fgaccesstype"])
+            if not _known(r, profiles, kind):
+                untouched.append({"list": key, "type": r["type"], "name": r["name"], "profile": r["profile"]})
+                continue
+            who = _TYPES[r["fgaccesstype"]]
             e = entries.setdefault((r["fgaccesstype"], r["name"]), {
-                **({who: r["name"].split(" - ")[0] if who == "team" else r["name"].split(" - ", 1)[-1]
-                    if who == "user" else True} if who else {}), "type": r["type"], "name": r["name"], "profiles": {}})
-            e[key] = sorted(set(e.get(key, [])) | set(profiles.get(r["cdprofile"], {}).get("controls", [])))
+                who: r["name"].split(" - ")[0] if who == "team" else r["name"].split(" - ", 1)[-1]
+                if who == "user" else True, "type": r["type"], "name": r["name"], "profiles": {}})
+            e[key] = sorted(set(e.get(key, [])) | set(profiles[r["cdprofile"]]["controls"]))
             e["profiles"].setdefault(key, []).append(r["profile"])
-    return list(entries.values())
+    return list(entries.values()), untouched
 
 
 def _parse(entries) -> list[dict]:
@@ -235,7 +249,7 @@ async def _delete(s: Session, lst: dict, row: dict) -> None:
         raise SEError(f"o SE recusou excluir da lista de segurança: HTTP {r['status']}")
 
 
-async def set_process_security(s: Session, identifier: str, entries: list[dict]) -> dict:
+async def set_process_security(s: Session, identifier: str, entries: list[dict], allow_lockout: bool = False) -> dict:
     """Troca a lista de segurança do processo pelas entradas (vale na hora, para o processo e novas instâncias).
 
     entries: [{"team": "EQUIPE", "controls": ["iniciar", "visualizar"], "process": ["visualizar"]},
@@ -243,8 +257,16 @@ async def set_process_security(s: Session, identifier: str, entries: list[dict])
     só com true explícito), starter (iniciador), starter_leader (líder do iniciador). Cada lista só é trocada se
     alguma entrada a mencionar: sem nenhum "process", a lista do processo fica como está (idem "controls").
     Se o processo herda a segurança do tipo, a herança é desligada antes (a lista passa a ser do processo).
+    Linhas que process_security deixa em "untouched" ficam como estão. Trocar a lista "process" sem nenhuma entrada
+    com "alterar" tiraria de todos (inclusive do administrador) o acesso de alterar o processo e a segurança: só com
+    allow_lockout=True.
     """
     items = _parse(entries)
+    if not allow_lockout and any("process" in it for it in items) and \
+            not any("alterar" in it.get("process", ()) for it in items):
+        raise ValueError("a lista 'process' ficaria sem nenhuma entrada com 'alterar' e ninguém mais alteraria o processo "
+                         "nem a segurança; inclua a equipe de quem administra com 'alterar' em 'process' ou, se for "
+                         "isso mesmo, passe allow_lockout=True")
     info = await process_info(s, identifier)
     cd = info["cdactivity"]
     scr = await _screen(s, cd)
@@ -269,14 +291,15 @@ async def set_process_security(s: Session, identifier: str, entries: list[dict])
                           f"HTTP {r['status']} {r['body'][:200]}")
     for kind, (profiles, want) in plans.items():
         lst = scr["lists"][kind]
-        have = [((r["fgaccesstype"], r["ident"], r["cdprofile"]), r) for r in lst["rows"]]
+        have = [((r["fgaccesstype"], r["ident"], r["cdprofile"]), r) for r in lst["rows"] if _known(r, profiles, kind)]
         for key, code in want.items():  # inclui antes de excluir: a lista nunca fica vazia no meio
             if key not in {k for k, _ in have}:
                 await _add(s, lst, key[0], code, key[2], profiles[key[2]]["label"])
         for key, row in have:
             if key not in want:
                 await _delete(s, lst, row)
-        now = {(r["fgaccesstype"], r["ident"], r["cdprofile"]) for r in (await _list(s, lst["src"]))["rows"]}
+        now = {(r["fgaccesstype"], r["ident"], r["cdprofile"]) for r in (await _list(s, lst["src"]))["rows"]
+               if _known(r, profiles, kind)}
         if now != set(want):
             raise SEError(f"a lista de {'instância' if kind == 'instance' else 'processo'} não ficou como pedido; "
                           f"faltam {sorted(set(want) - now)}, sobram {sorted(now - set(want))}")

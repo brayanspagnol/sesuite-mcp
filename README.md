@@ -133,11 +133,22 @@ Em outros clientes MCP, use o prompt `planejar_processo` e os recursos `sesuite:
 | `SESUITE_PROFILE_DIR` | | Pasta do perfil do navegador do MCP (padrão `~/.cache/sesuite-mcp/profile`) |
 | `SESUITE_DEBUG_PORT` | | Abre a janela com DevTools remoto nessa porta, para diagnóstico |
 
+**Use um usuário próprio para o MCP.** O SE Suite normalmente aceita uma sessão por usuário: se a mesma pessoa
+entrar no SE em outro navegador e confirmar "Usuário conectado. Deseja desconectar?", a sessão do MCP cai (e
+vice-versa); com licença nominativa, o SE nem permite sessões simultâneas do mesmo usuário. Peça ao administrador
+um usuário técnico (ex.: `mcp-sesuite`) com licença de acesso e só as permissões necessárias: modelagem de
+formulários e processos, importar/exportar, liberar revisões, configurar a segurança do processo e, para testes,
+iniciar e executar workflows. Faça login com ele na janela do MCP: o perfil do navegador do MCP é separado do seu
+(`SESUITE_PROFILE_DIR`), então você continua usando o SE com o seu usuário no navegador do dia a dia, e tudo que o
+MCP criar fica registrado em nome do usuário técnico. Alternativa: o administrador pode permitir mais de uma
+conexão para o usuário ("Máx. de conexões" maior que 1 nos dados do usuário), se a licença permitir. Se a sessão
+cair mesmo assim, chame `se_login`: a janela volta para a tela de login, sem reiniciar o servidor.
+
 ## Ferramentas
 
 | Ferramenta | O que faz | Login |
 |---|---|:---:|
-| `se_login` | Abre o navegador e espera você entrar | — |
+| `se_login` | Abre o navegador (ou volta a janela ao login se a sessão caiu) e espera você entrar | — |
 | `se_build_form` | Gera um formulário no padrão visual do SE (texto, número, texto longo, data, hora, caixa de seleção, opções, botão, nota, subgrupo) | |
 | `se_preview_form` | Desenha o layout de um `.seform` em HTML, sem acessar o SE | |
 | `se_preview_process` | Desenha um `.procx` (raias, etapas, decisões, links, fluxos) em HTML, sem acessar o SE | |

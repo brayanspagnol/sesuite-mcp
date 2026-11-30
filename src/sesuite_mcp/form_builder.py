@@ -56,7 +56,7 @@ def build_form(template: dict, idform: str, name: str, table: str, sections: lis
     theme: cores da marca {"brand": "#rrggbb", "accent": "#rrggbb" (opcional)}, gravadas no rótulo do portador do
       tema; a regra {"theme": true} e a prévia usam essas cores."""
     if not IDENT.match(table):
-        raise ValueError("identificador da tabela: minúsculas, números e _, começando por letra (até 30)")
+        raise ValueError("identificador da tabela: minúsculas, números e _, começando por letra (até 16)")
     if not 600 <= width <= 1400:
         raise ValueError("largura do formulário entre 600 e 1400 px")
     theme = theme or {}
@@ -168,6 +168,10 @@ def build_form(template: dict, idform: str, name: str, table: str, sections: lis
             a = attribute(f, "3", "3" if "3" in attrs_tpl else "1")
             default(f, kind, a)
             cap = _new(items_tpl[seform.LABEL], nmlabel=f["label"])
+            for i in range(1, len(opts) + 1):  # a opção i é o item "<id><i>", que as regras acham pelo identificador
+                if f"{f['id']}{i}" in seen:
+                    raise ValueError(f"a opção {i} de '{f['label']}' teria o identificador '{f['id']}{i}', que já existe")
+                seen.add(f"{f['id']}{i}")
             radios = [_new(items_tpl[seform.TEXT], fgtype=seform.RADIO, nmlabel=opt, idstruct=f"{f['id']}{i}", nmvalue=str(i),
                            oidattributemodel=a["oidattrmodel"], **flags) for i, opt in enumerate(opts, 1)]
             return layout.Node("radio", [cap, *radios], columns=cols, **common)

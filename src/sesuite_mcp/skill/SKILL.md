@@ -39,7 +39,9 @@ pedido explícito. Quem inicia e quem vê **não vão no arquivo** do SE: depois
 "alterar"; quem só abre solicitações com ["iniciar"]; `{"starter": true, "controls": ["visualizar"]}` para o
 solicitante acompanhar a dele. Nunca use `"all": true` sem pedido explícito. Confira com `se_process_security`
 e diga ao usuário quem ficou podendo iniciar; `startable_by_me: false` = o usuário logado não inicia mais.
-Antes de importar, `se_modeling_access` diz se o usuário tem acesso às telas de modelagem. As
+Antes de importar, `se_modeling_access` diz se o usuário tem acesso às telas de modelagem. A gravação recusa uma
+lista "process" sem ninguém com "alterar" (o administrador perderia o acesso; só com `allow_lockout=true` e pedido
+explícito); linhas que o MCP não regrava (área, cargo) aparecem em `untouched` e ficam como estão. As
 listas de notificação das etapas não são segurança: quem executa é o executor da etapa.
 
 ## 2. Desenhar o formulário (`se_build_form`)
@@ -101,7 +103,8 @@ Cuidados:
 - Nunca sobreponha blocos para mostrar um de cada vez: o SE decide quem pertence a cada seção pela posição.
 - A regra `salvar` não impede a gravação. Para obrigar, use `require`; para liberar Devolver/Cancelar, use
   `skip_required` no botão do processo.
-- Use `dry_run: true` para revisar as fórmulas antes de gravar.
+- Use `dry_run: true` para revisar as fórmulas antes de gravar. `se_form_rules` compila todas antes de gravar:
+  se uma não compila, nada é gravado e o erro lista as que falharam.
 - Cada evento guarda **uma** fórmula e `se_form_rules` substitui a anterior: mantenha a lista completa de
   regras do formulário (num arquivo) e envie sempre tudo, não só a regra nova, senão as outras regras do mesmo
   evento somem.
@@ -134,8 +137,11 @@ Confira com `se_preview_process` antes de importar.
 
 ## 5. Publicar e testar
 
-1. `se_login` (o usuário entra na janela do MCP; enquanto testa, ele não deve entrar no SE em outro navegador, ou
-   o SE derruba a sessão). A janela pode ficar minimizada ou atrás das outras: as ferramentas não abrem abas.
+1. `se_login`. O ideal é um usuário próprio do MCP no SE. Se for o mesmo usuário da pessoa, ela não deve entrar no
+   SE em outro navegador enquanto testa: o SE pergunta "Usuário conectado. Deseja desconectar?" e, ao confirmar,
+   derruba a sessão do MCP. Se uma ferramenta disser "a sessão do SE Suite caiu", pare, peça ao usuário para entrar
+   de novo na janela do MCP e chame `se_login` (não reinicie o servidor); depois repita só o passo que falhou,
+   conferindo antes se ele já tinha sido gravado. A janela pode ficar minimizada: as ferramentas não abrem abas.
 2. `se_import_form` → `se_form_rules` → `se_build_process` → `se_import_process` → `se_release_process` →
    `se_set_process_security`.
 3. `se_start_workflow` e `se_execute_step` em cada etapa, preenchendo pelos rótulos (caixa de seleção e opção

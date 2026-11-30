@@ -14,7 +14,7 @@ from . import api
 from .api import SEError
 from .formats import procx
 from .browser import Session
-from .workflow import legacy_prefix, process_info
+from .workflow import legacy_prefix, process_info, process_page
 
 _FORM_LIST = ("generic/gn_defaultframe/2.0/defaultframe_list.php?1=1&executionortrack=false&classname=form_frame"
               "&cdprod=49&cdmenu=103267&oid=menu,103267,49,-1,-1")
@@ -56,14 +56,44 @@ async def find_form(s: Session, idform: str) -> dict:
     return {**form, "editing": editing, "_rev": info}
 
 
+_JS = re.compile(r"""\s*('(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|[{}\[\],:]|[^\s{}\[\],:'"]+)""", re.S)
+_ESC = {"n": "\n", "r": "\r", "t": "\t", "b": "\b", "f": "\f", "v": "\v", "0": "\0"}
+
+
+def _js_object(text: str, pos: int):
+    """Literal de objeto JS a partir de text[pos] ('{'): chaves sem aspas, textos com ' ou " (com escapes, ':' e
+    '};' dentro), vírgula sobrando e nome de variável como valor (vira texto)."""
+    out, depth = [], 0
+    while True:
+        m = _JS.match(text, pos)
+        if not m:
+            raise ValueError("objeto JS incompleto")
+        pos, tok = m.end(), m.group(1)
+        if tok[0] in "'\"":
+            tok = json.dumps(re.sub(r"\\(u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|.)", lambda e: chr(int(e[1][1:], 16))
+                                    if len(e[1]) > 1 else _ESC.get(e[1], e[1]), tok[1:-1], flags=re.S))
+        elif tok in ("}", "]"):
+            depth -= 1
+            if out and out[-1] == ",":
+                out.pop()
+        elif tok in ("{", "["):
+            depth += 1
+        elif tok not in (",", ":", "true", "false", "null") and not re.fullmatch(r"-?(0|[1-9]\d*)(\.\d+)?", tok):
+            tok = json.dumps(tok)
+        out.append(tok)
+        if depth <= 0:
+            return json.loads("".join(out))
+
+
 def _rev_info(page: str) -> dict | None:
     """revInfo do botão de revisão da tela: com 'approv' é revisão aberta; com 'specificActionsClassPath', revisar."""
-    for m in re.finditer(r"var revInfo\s*=\s*(\{.*?\});", page, re.S):
-        body = re.sub(r"(\w+)\s*:", r'"\1":', m.group(1).replace("'", '"'))
+    for m in re.finditer(r"var revInfo\s*=\s*(?=\{)", page):
         try:
-            return json.loads(re.sub(r",\s*}", "}", body))
+            info = _js_object(page, m.end())
         except ValueError:
             continue
+        if isinstance(info, dict):
+            return info
     return None
 
 
@@ -144,20 +174,14 @@ async def release_form(s: Session, idform: str, name: str | None = None) -> dict
 async def open_process_revision(s: Session, identifier: str) -> dict:
     """Abre uma revisão nova do processo liberado (para editar na tela de modelagem do SE)."""
     info = await process_info(s, identifier)
-    page = await s.request("POST", f"{await legacy_prefix(s)}pmapping/pm_activity_ribbon/activity_main_frame.php",
-                           form={"action": "2", "cdactivity": str(info["cdactivity"]), "cdacttype": "6", "cdrev": "",
-                                 "fgtype": "1", "visins": "1"})
-    rev = _rev_info(page["body"])
+    rev = _rev_info(await process_page(s, info["cdactivity"]))
     if rev is None:
         raise SEError(f"a tela do processo {identifier} não trouxe o controle de revisão (sem permissão?)")
     if "approv" in rev:
         return {"process": identifier, "cdrevision": rev["cdrevision"], "opened": False}
     await _new_revision(s, rev)
     now = await process_info(s, identifier)
-    page = await s.request("POST", f"{await legacy_prefix(s)}pmapping/pm_activity_ribbon/activity_main_frame.php",
-                           form={"action": "2", "cdactivity": str(info["cdactivity"]), "cdacttype": "6", "cdrev": "",
-                                 "fgtype": "1", "visins": "1"})
-    m = re.search(r"var cdrevision = '(\d+)'", page["body"])
+    m = re.search(r"var cdrevision = '(\d+)'", await process_page(s, info["cdactivity"]))
     return {"process": identifier, "cdrevision": int(m.group(1)) if m else now["cdrevision"], "opened": True}
 
 

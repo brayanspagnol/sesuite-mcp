@@ -13,17 +13,21 @@ def _key(it: dict) -> str:
     return f"id:{it['idstruct']}" if it.get("idstruct") else f"{it.get('fgtype')}:{(it.get('nmlabel') or '').strip()}"
 
 
-def geometry(doc: dict) -> dict:
-    """Posição, tamanho e fonte de cada item, pela chave identificador/rótulo."""
-    out = {}
+def geometry(doc: dict) -> tuple[dict, list[str]]:
+    """Posição, tamanho e fonte de cada item, pela chave identificador/rótulo, e as chaves repetidas (itens sem
+    identificador com o mesmo rótulo), que ficam de fora: não dá para saber qual item é qual."""
+    out, dup = {}, set()
     for it in doc["form"]["itemList"].values():
-        out[_key(it)] = {k: float(it[k]) for k in ("vlposx", "vlposy", "vlwidth", "vlheight", "vlfontsize") if it.get(k)}
-    return out
+        k = _key(it)
+        if k in out:
+            dup.add(k)
+        out[k] = {f: float(it[f]) for f in ("vlposx", "vlposy", "vlwidth", "vlheight", "vlfontsize") if it.get(f)}
+    return {k: g for k, g in out.items() if k not in dup}, sorted(dup)
 
 
 async def update_layout(s: Session, oidrevisionform: str, new_doc: dict) -> dict:
     """Aplica o layout de new_doc (gerado por se_build_form com os mesmos identificadores) ao formulário existente."""
-    target = geometry(new_doc)
+    target, dup = geometry(new_doc)
     async with s.legacy_frame(f"{await legacy_prefix(s)}form/efms_cafe/main_frame.php?oidrevisionform={oidrevisionform}") as (main, _):
         center = None
         for _ in range(60):
@@ -44,8 +48,11 @@ async def update_layout(s: Session, oidrevisionform: str, new_doc: dict) -> dict
         # grava como o saveForm do designer, mas sem as funções de window.top (no iframe, top é o workspace)
         result = await center.evaluate("""target => {
             const key = it => it.idstruct ? 'id:' + it.idstruct : it.fgtype + ':' + String(it.nmlabel || '').trim();
-            const done = [], missing = [];
-            for (const it of cafeItems.filter(i => i.cafeClass === 'cafeItem')) {
+            const done = [], missing = [], dup = [], items = cafeItems.filter(i => i.cafeClass === 'cafeItem');
+            const count = {};
+            for (const it of items) count[key(it)] = (count[key(it)] || 0) + 1;
+            for (const it of items) {
+                if (count[key(it)] > 1) { dup.push(key(it)); continue; }  // repetida no SE: não move nenhuma
                 const g = target[key(it)];
                 if (!g) { missing.push(key(it)); continue; }
                 const fmt = v => v.toFixed(12);
@@ -59,12 +66,14 @@ async def update_layout(s: Session, oidrevisionform: str, new_doc: dict) -> dict
             const text = b => typeof b === 'string' ? b : JSON.stringify(b);
             return new Promise(ok => CafeSaveAndReturnPromise('form/efms_cafe/cafe_action.php',
                 {oidentity, oidrevisionform, showDevMode: getStorageItem('showDevMode')}, false,
-                {success: (b, st, x) => ok({done, missing, status: x.status, body: text(b)}),
-                 error: x => ok({done, missing, status: x.status, body: text(x.responseText)})}));
+                {success: (b, st, x) => ok({done, missing, dup, status: x.status, body: text(b)}),
+                 error: x => ok({done, missing, dup, status: x.status, body: text(x.responseText)})}));
         }""", target)
     if result["status"] != 200:
         raise SEError(f"o designer recusou a gravação: HTTP {result['status']}")
     if "ERROR" in result["body"]:
         raise SEError(f"o designer recusou a gravação: {result['body'][:300]}")
-    return {"updated": len(result["done"]), "not_in_new_layout": result["missing"],
-            "not_in_form": sorted(set(target) - set(result["done"]))}
+    repeated = set(dup) | set(result["dup"])
+    return {"updated": len(result["done"]), "not_in_new_layout": [k for k in result["missing"] if k not in repeated],
+            "not_in_form": sorted(set(target) - set(result["done"]) - repeated),
+            "repeated_keys": sorted(repeated)}  # itens sem identificador com o mesmo rótulo: ficaram onde estavam

@@ -457,16 +457,18 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
     formulas, cond = {}, _Condition(form_doc)  # fórmulas do processo (decisões e executores) e seus marcadores
 
     # raias: uma por executor, na ordem em que aparecem; executor vindo de campo ganha raia própria
+    # equipe entra como ("team", id): id "iniciador", "gestor" ou "cancelamento" não colide com as raias especiais
     teams, lanes, lane_of, exec_of, lane_exec = {}, {}, {}, {}, {}
 
     def add_team(t: dict) -> dict:
         """Equipe no teamList com código temporário (o import liga ao cdteam real pelo idteam)."""
-        if t["team"] not in teams:
+        key = ("team", t["team"])
+        if key not in teams:
             if team_tpl is None:
                 raise TemplateError("o processo-modelo não tem equipe para servir de modelo")
-            teams[t["team"]] = {**copy.deepcopy(team_tpl), "cdteam": nid(), "idteam": t["team"],
-                                "nmteam": t.get("name") or t["team"], "oidpermission": None, "cdmapping": None}
-        return teams[t["team"]]
+            teams[key] = {**copy.deepcopy(team_tpl), "cdteam": nid(), "idteam": t["team"],
+                          "nmteam": t.get("name") or t["team"], "oidpermission": None, "cdmapping": None}
+        return teams[key]
 
     for s, _ in plan:
         if "decision" in s or "message" in s:
@@ -479,7 +481,7 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
         if ex not in ("iniciador", "gestor") and not (isinstance(ex, dict) and ex.get("team")):
             raise ValueError(f"etapa '{s['name']}': executor deve ser 'iniciador', 'gestor', {{'team': '<equipe>'}} "
                              f"ou {{'field': '<campo com a matrícula>', 'fallback': ...}}")
-        key = ex if ex in ("iniciador", "gestor") else add_team(ex)["idteam"]
+        key = ex if ex in ("iniciador", "gestor") else ("team", add_team(ex)["idteam"])
         if lane_key is None:
             lane_key = key
             lane_name = {"iniciador": "Iniciador", "gestor": "Gestor do iniciador"}.get(key) or teams[key]["nmteam"]

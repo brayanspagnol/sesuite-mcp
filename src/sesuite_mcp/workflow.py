@@ -37,18 +37,34 @@ async def process_info(s: Session, identifier: str) -> dict:
     return info
 
 
+async def process_page(s: Session, cdactivity) -> str:
+    """Tela de dados do processo sem revisão escolhida: mostra a revisão mais nova (a em andamento, se houver)."""
+    r = await s.request("POST", f"{await legacy_prefix(s)}pmapping/pm_activity_ribbon/activity_main_frame.php",
+                        form={"action": "2", "cdactivity": str(cdactivity), "cdacttype": "6", "cdrev": "",
+                              "fgtype": "1", "visins": "1"})
+    return r["body"]
+
+
+def _alerts(body: str) -> list[str]:
+    """Mensagens de alert(...) numa resposta de tela legada (as recusas vêm assim, com HTTP 200), sem as de sucesso."""
+    return [m for m in re.findall(r"alert\(\s*['\"]([^'\"]{3,300})", body) if "com sucesso" not in m]
+
+
 async def release_process(s: Session, identifier: str) -> dict:
-    """Libera a revisão vigente do processo (o mesmo que 'Aceitar revisão' na tela)."""
+    """Libera a revisão em andamento do processo (o mesmo que 'Aceitar revisão' na tela) e confere na tela que ela
+    deixou de estar em andamento; recusa vira erro com a mensagem do SE."""
+    from .revision import _rev_info  # revision importa este módulo
     info = await process_info(s, identifier)
     pre = await legacy_prefix(s)
     cd = str(info["cdactivity"])
-    # abrir a tela do processo (sem revisão) registra o contexto da liberação e mostra a revisão mais nova,
-    # que é a em andamento quando o processo foi reimportado
-    page = await s.request("POST", f"{pre}pmapping/pm_activity_ribbon/activity_main_frame.php",
-                           form={"action": "2", "cdactivity": cd, "cdacttype": "6", "cdrev": "", "fgtype": "1", "visins": "1"})
-    rev_m = re.search(r"var cdrevision = '(\d+)'", page["body"])
+    # abrir a tela do processo registra o contexto da liberação
+    page = await process_page(s, cd)
+    rev_m = re.search(r"var cdrevision = '(\d+)'", page)
     rev = rev_m.group(1) if rev_m else str(info["cdrevision"])
-    m = re.search(r"id = 'formSave'[^>]*action = '([^']*)'", page["body"].replace("\\'", "'"))
+    before = _rev_info(page)
+    if before and "approv" not in before:
+        raise SEError(f"o processo {identifier} não tem revisão em andamento para liberar (a {rev} já está liberada?)")
+    m = re.search(r"id = 'formSave'[^>]*action = '([^']*)'", page.replace("\\'", "'"))
     if not m:
         raise SEError("tela do processo não trouxe o formulário de liberação (sem permissão ou revisão já liberada?)")
     rev_info = {"approuve": "1", "cdrevision": int(rev), "cdmemberindex": -1,
@@ -58,7 +74,16 @@ async def release_process(s: Session, identifier: str) -> dict:
     r = await s.request("POST", url, form={"executeRevInfo": json.dumps(rev_info)})
     if r["status"] != 200:
         raise SEError(f"liberação recusada: HTTP {r['status']}")
-    return {"process": identifier, "cdproc": info["cdactivity"], "revision": int(rev)}
+    now = None
+    for i in range(10):  # a tela legada responde 200 também quando recusa: confere de verdade
+        if i:
+            await asyncio.sleep(1)
+        now = _rev_info(await process_page(s, cd))
+        if now and "approv" not in now:
+            return {"process": identifier, "cdproc": info["cdactivity"], "revision": int(rev)}
+    why = " ".join(_alerts(r["body"])) or (f"a revisão {rev} continua em andamento" if now else
+                                           "a tela do processo não trouxe o controle de revisão para conferir")
+    raise SEError(f"liberação do processo {identifier} não confirmada: {why}")
 
 
 async def enabled_steps(s: Session, record_key: str) -> list[dict]:
@@ -310,8 +335,7 @@ async def execute_step(s: Session, record_key: str, step: str | None = None, act
         if not any(x["code"] == st["code"] for x in after) and (after or i >= 4):
             break
     if any(x["code"] == st["code"] for x in after):
-        alerts = [m for m in re.findall(r"alert\(['\"]([^'\"]{3,300})", body) if "com sucesso" not in m]
         raise SEError(f"a etapa '{st['name']}' continua habilitada; mensagem do SE: "
-                      f"{' '.join(out.get('messages') or alerts) or 'nenhuma'}")
+                      f"{' '.join(out.get('messages') or _alerts(body)) or 'nenhuma'}")
     return {"executed": st["name"], "action": action, **out,
             "next_steps": [{"name": x["name"], "actions": [a["name"] for a in x["actions"]]} for x in after]}

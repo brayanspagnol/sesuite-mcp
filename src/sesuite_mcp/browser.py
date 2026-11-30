@@ -28,9 +28,20 @@ async (a) => {
     for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
     body = btoa(s);
   } else body = await r.text();
-  return {status: r.status, body, disposition: r.headers.get('content-disposition')};
+  // sessão caída: REST responde 401/403, páginas do /softexpert/ redirecionam ao login e telas legadas
+  // devolvem a página "php-gen-error" ("O seu usuário foi desconectado"); quem chama confere a sessão
+  const lost = r.status === 401 || r.status === 403 || r.url.includes('/softexpert/login') ||
+    (!a.binary && body.includes('php-gen-error'));
+  return {status: r.status, body, disposition: r.headers.get('content-disposition'), lost};
 }
 """
+# sevalidation e ping são o que a própria interface usa (SessionManager/TimeoutControl.js): o cabeçalho
+# issessionvalid diz se a sessão vale e connectiontimeout quantos ms faltam para o SE desconectar por inatividade
+_STATE = """async (path) => { const r = await fetch(path, {method: 'POST', credentials: 'include'});
+  return [r.headers.get('issessionvalid') === 'true', Number(r.headers.get('connectiontimeout')) || 0]; }"""
+_CLOSED = "navegador do SE Suite não está aberto: use se_login"
+_LOST = ("a sessão do SE Suite caiu (provável login do mesmo usuário em outro navegador): peça ao usuário para "
+         "entrar de novo na janela do MCP e chame se_login")
 
 
 class NotLoggedIn(RuntimeError):
@@ -62,8 +73,15 @@ class Session:
             raise RuntimeError("defina SESUITE_URL com o endereço do SE Suite, ex.: https://se.empresa.com.br")
         return cls(url, os.environ.get("SESUITE_PROFILE_DIR"), os.environ.get("SESUITE_BROWSER"))
 
+    def _main_page(self):
+        """Página onde as chamadas rodam; se a do workspace fechou (tela legada que fecha o top), adota outra aba."""
+        if self._ctx and (not self.page or self.page.is_closed()):
+            pages = [p for p in self._ctx.pages if not p.is_closed()]
+            self.page = next((p for p in pages if p.url.startswith(self.base_url)), pages[0] if pages else None)
+        return self.page if self.page and not self.page.is_closed() else None
+
     async def open(self):
-        if self.page and not self.page.is_closed():
+        if self._main_page():
             return
         if self._ctx:  # janela fechada pelo usuário: descarta a anterior e abre de novo
             await self.close()
@@ -88,13 +106,23 @@ class Session:
         self._keepalive = asyncio.create_task(self._ping())
 
     async def _ping(self, every: float = 300):
-        """Mantém a sessão viva como a interface faz; sem isso o SE desloga por inatividade."""
-        while self.page and not self.page.is_closed():
-            await asyncio.sleep(every)
+        """Mantém a sessão viva como a interface faz; sem isso o SE desloga por inatividade.
+
+        Segue valendo se a aba do workspace for trocada; o intervalo encurta se o SE tiver tempo de inatividade curto.
+        """
+        wait = every
+        while self._ctx:
+            await asyncio.sleep(wait)
             try:
-                await self.request("POST", "/softexpert/ping")
+                _, left = await self._main_page().evaluate(_STATE, "/softexpert/ping")
+                wait = min(every, max(left / 2000, 30)) if left else every
             except Exception:  # navegador fechado ou página navegando; a próxima volta tenta de novo
                 pass
+
+    def _forget(self):
+        """Zera os caches da sessão (prefixo das telas legadas, perfis de segurança): o próximo login pode ser outro."""
+        for k in ("_prefix", "_sec_profiles"):
+            self.__dict__.pop(k, None)
 
     async def close(self):
         if getattr(self, "_keepalive", None):
@@ -106,48 +134,69 @@ class Session:
                 except Exception:  # navegador já encerrado
                     pass
         self._pw = self._ctx = self.page = None
+        self._forget()
+
+    async def _check(self):
+        """NotLoggedIn com a orientação certa se o navegador fechou ou a sessão do SE caiu."""
+        if not self._main_page():
+            raise NotLoggedIn(_CLOSED)
+        if not await self.logged_in():
+            raise NotLoggedIn(_LOST)
 
     async def request(self, method: str, path: str, *, json=None, form=None, file=None, binary=False,
                       headers: dict | None = None) -> dict:
         """file: (campo, nome, bytes). Retorna {status, body, disposition}; body em base64 se binary."""
-        if not self.page or self.page.is_closed():
-            raise NotLoggedIn("navegador do SE Suite não está aberto: use se_login")
+        page = self._main_page()
+        if not page:
+            raise NotLoggedIn(_CLOSED)
         f = None if file is None else {"field": file[0], "name": file[1], "b64": base64.b64encode(file[2]).decode()}
-        return await self.page.evaluate(_FETCH, {"method": method, "path": path, "json": json, "form": form,
-                                                 "file": f, "binary": binary, "headers": headers})
+        try:
+            r = await page.evaluate(_FETCH, {"method": method, "path": path, "json": json, "form": form,
+                                             "file": f, "binary": binary, "headers": headers})
+        except Exception:  # página levada ao login ou janela fechada no meio da chamada
+            await self._check()
+            raise
+        if r.pop("lost"):  # 403 também é falta de permissão: só vira NotLoggedIn se a sessão caiu mesmo
+            await self._check()
+        return r
 
     @asynccontextmanager
     async def legacy_frame(self, path: str):
         """Carrega uma tela legada do SE num iframe invisível da própria página do MCP, sem abrir aba ou janela.
 
         Devolve (frame, mensagens): alertas e confirmações da tela são aceitos e guardados em mensagens só
-        durante o uso. O iframe é removido no fim, mesmo com erro. Uma tela por vez; com a sessão caída, algumas
-        telas legadas chamam o logout do workspace, por isso a sessão é conferida antes.
+        durante o uso. O iframe é removido no fim, mesmo com erro. Uma tela por vez; com a sessão caída, as telas
+        legadas viram "php-gen-error" e levam o workspace ao login, por isso a sessão é conferida antes e, se algo
+        falhar no meio, de novo (a falha vira NotLoggedIn quando a causa foi a queda).
         """
         async with self._legacy_lock:
-            if not self.page or self.page.is_closed():
-                raise NotLoggedIn("navegador do SE Suite não está aberto: use se_login")
-            if not await self.logged_in():
-                raise NotLoggedIn("a sessão do SE Suite caiu: use se_login")
-            async with self._frame(path) as got:
-                yield got
+            await self._check()
+            try:
+                async with self._frame(path) as got:
+                    if "php-gen-error" in await got[0].content():
+                        await self._check()
+                    yield got
+            except Exception:
+                await self._check()
+                raise
 
     @asynccontextmanager
     async def _frame(self, path: str):
         msgs = []
+        page = self.page  # a mesma página do começo ao fim, mesmo que outra seja adotada no meio
 
         def on_dialog(d):  # alert sem resposta trava a tela
             msgs.append(d.message)
             asyncio.ensure_future(d.accept())
-        self.page.on("dialog", on_dialog)
+        page.on("dialog", on_dialog)
         # telas feitas para janela própria fecham o top e abrem outra janela ao terminar (ex.: última etapa da
         # instância): sem isso o workspace do MCP fecha. close/open do top ficam neutros enquanto o iframe existe.
-        await self.page.evaluate("""() => { if (!window.__seGuard) { window.__seGuard = [window.close, window.open];
+        await page.evaluate("""() => { if (!window.__seGuard) { window.__seGuard = [window.close, window.open];
             window.close = () => {}; window.open = () => null; } }""")
         try:
             # fora da tela e invisível: nada aparece para o usuário e a tela não rouba o foco; o sandbox (sem
             # allow-popups e sem allow-top-navigation) impede popups e navegar a página principal
-            el = await self.page.evaluate_handle("""() => { const f = document.createElement('iframe');
+            el = await page.evaluate_handle("""() => { const f = document.createElement('iframe');
                 f.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-modals');
                 f.style = 'position:fixed;left:-20000px;top:0;width:1280px;height:900px;border:0;visibility:hidden';
                 return document.body.appendChild(f); }""")
@@ -161,24 +210,35 @@ class Session:
                 except Exception:  # página principal navegando ou fechada
                     pass
         finally:
-            self.page.remove_listener("dialog", on_dialog)
+            page.remove_listener("dialog", on_dialog)
             try:
-                await self.page.evaluate("""() => { if (window.__seGuard) { [window.close, window.open] = window.__seGuard;
+                await page.evaluate("""() => { if (window.__seGuard) { [window.close, window.open] = window.__seGuard;
                     delete window.__seGuard; } }""")
             except Exception:  # página principal navegando
                 pass
 
     async def logged_in(self) -> bool:
-        r = await self.request("GET", "/softexpert/rest-read/v1/process/import/check")
-        return r["status"] in (200, 204)
+        for _ in range(2):  # a página pode estar no meio de uma navegação (ex.: o SE levando ao login)
+            page = self._main_page()
+            if not page or "/softexpert/login" in page.url:
+                return False
+            try:
+                return (await page.evaluate(_STATE, "/softexpert/sevalidation"))[0]
+            except Exception:
+                await asyncio.sleep(2)
+        return False
 
     async def wait_login(self, timeout: float = 600) -> bool:
+        """Abre a janela (ou reaproveita a aberta) e espera o login; com a sessão caída, volta a janela ao login."""
         await self.open()
-        try:  # sessão derrubada deixa a página antiga parada: mostra a tela de login
-            if not await self.logged_in() and "/softexpert/login" not in self.page.url:
-                await self.page.goto(f"{self.base_url}/softexpert/login", wait_until="domcontentloaded")
-        except Exception:
-            pass
+        if not await self.logged_in():
+            self._forget()
+            try:  # sessão derrubada deixa a página antiga parada ou com a mensagem de desconexão
+                if "/softexpert/login" not in self.page.url:
+                    await self.page.goto(f"{self.base_url}/softexpert/login", wait_until="domcontentloaded")
+                await self.page.bring_to_front()
+            except Exception:
+                pass
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout
         while loop.time() < deadline:
