@@ -240,7 +240,7 @@ class _Condition:
                 if c["checked"]:
                     return f"{v} = {VERDADEIRO}", f"(_se{v} == '1' || _se{v} == 'true')"
                 return f"{v} <> {VERDADEIRO}", f"(_se{v} != '1' && _se{v} != 'true')"
-            if "gt" in c or "lt" in c:  # o campo vem como texto: converte como os formulários reais (TEXTOPARANUMERO)
+            if "gt" in c or "lt" in c:  # números: o campo vem como texto
                 lim = c["gt"] if "gt" in c else c["lt"]
                 if isinstance(lim, bool) or not isinstance(lim, (int, float)):
                     raise ValueError(f"decisão: 'gt'/'lt' comparam com um número: {c}")
