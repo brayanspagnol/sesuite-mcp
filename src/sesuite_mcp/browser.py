@@ -130,11 +130,17 @@ class Session:
             msgs.append(d.message)
             asyncio.ensure_future(d.accept())
         self.page.on("dialog", on_dialog)
+        # telas feitas para janela própria fecham o top e abrem outra janela ao terminar (ex.: última etapa da
+        # instância): sem isso o workspace do MCP fecha. close/open do top ficam neutros enquanto o iframe existe.
+        await self.page.evaluate("""() => { if (!window.__seGuard) { window.__seGuard = [window.close, window.open];
+            window.close = () => {}; window.open = () => null; } }""")
         try:
-            # fora da tela e invisível: nada aparece para o usuário e a tela não rouba o foco
-            el = await self.page.evaluate_handle("""() => document.body.appendChild(Object.assign(
-                document.createElement('iframe'), {style: 'position:fixed;left:-20000px;top:0;width:1280px;'
-                + 'height:900px;border:0;visibility:hidden'}))""")
+            # fora da tela e invisível: nada aparece para o usuário e a tela não rouba o foco; o sandbox (sem
+            # allow-popups e sem allow-top-navigation) impede popups e navegar a página principal
+            el = await self.page.evaluate_handle("""() => { const f = document.createElement('iframe');
+                f.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-modals');
+                f.style = 'position:fixed;left:-20000px;top:0;width:1280px;height:900px;border:0;visibility:hidden';
+                return document.body.appendChild(f); }""")
             try:
                 frame = await el.content_frame()
                 await frame.goto(f"{self.base_url}{path}", wait_until="domcontentloaded")
@@ -146,6 +152,11 @@ class Session:
                     pass
         finally:
             self.page.remove_listener("dialog", on_dialog)
+            try:
+                await self.page.evaluate("""() => { if (window.__seGuard) { [window.close, window.open] = window.__seGuard;
+                    delete window.__seGuard; } }""")
+            except Exception:  # página principal navegando
+                pass
 
     async def logged_in(self) -> bool:
         r = await self.request("GET", "/softexpert/rest-read/v1/process/import/check")

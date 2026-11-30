@@ -48,6 +48,8 @@ SE Suite, inicia o workflow e documenta tudo.
   preencher com usuário ou etapa, comportamento por etapa) e o MCP gera a fórmula do SE, validada e gravada
   pelo compilador do próprio SE. Veja [docs/REGRAS.md](docs/REGRAS.md).
 - **Workflow**: inicia instâncias, lista tarefas, executa etapas e preenche o formulário pelos rótulos dos campos.
+- **Design**: skill própria para formulários do SE (`src/sesuite_mcp/skill_design`), menos genérica: cores da
+  marca, seções abertas com fio fino, sem faixa lateral colorida nem gradiente, contraste AA.
 - **Documentação**: transforma qualquer processo ou formulário exportado em Markdown.
 - **Login de verdade**: você entra pelo navegador (SSO e MFA funcionam); o MCP nunca vê senha nem cookie.
 
@@ -111,13 +113,14 @@ claude mcp add sesuite \
 
 ### Skill para o Claude Code (opcional)
 
-O guia do agente também é uma skill. Para usar no Claude Code:
+O guia do agente e o guia de design visual também são skills. Para usar no Claude Code:
 
 ```bash
 ln -s /caminho/sesuite-mcp/src/sesuite_mcp/skill ~/.claude/skills/sesuite-mcp
+ln -s /caminho/sesuite-mcp/src/sesuite_mcp/skill_design ~/.claude/skills/sesuite-form-design
 ```
 
-Em outros clientes MCP, use o prompt `planejar_processo` ou o recurso `sesuite://guia`.
+Em outros clientes MCP, use o prompt `planejar_processo` e os recursos `sesuite://guia` e `sesuite://design-visual`.
 
 ### Configuração
 
@@ -140,6 +143,7 @@ Em outros clientes MCP, use o prompt `planejar_processo` ou o recurso `sesuite:/
 | `se_update_form_layout` | Aplica um layout novo ao mesmo formulário, pelo designer do SE | ✅ |
 | `se_import_form` | Importa o formulário (novo, ou na revisão em edição de um existente) e salva o export | ✅ |
 | `se_export_form` | Exporta um formulário existente pelo identificador | ✅ |
+| `se_patch_form` | Altera campos de um formulário exportado mantendo layout e regras | |
 | `se_open_revision` | Abre uma revisão nova de formulário ou processo homologado | ✅ |
 | `se_release_form` | Libera a revisão do formulário (e renomeia, se pedido) | ✅ |
 | `se_delete` | Exclui instância, processo ou formulário (para limpar testes) | ✅ |
@@ -238,14 +242,16 @@ Feito:
 - [x] Segurança do processo: gestor do workflow, responsável pelo processo, quem inicia, quem vê as instâncias e
   quem altera o processo (lista de segurança gravada pelo MCP depois do import)
 - [x] Exemplo completo testado no SE: Kanban de demandas ([examples/kanban](examples/kanban))
+- [x] Alterar formulário existente sem refazer o layout (incluir, renomear, tirar campos; regras mantidas)
+- [x] Notificações: etapas de mensagem por e-mail, aviso ao executor, alertas de vencimento e atraso, e-mails do
+  processo
+- [x] Skill de design visual dos formulários, com o tema nas cores da marca
 - [x] Execução de etapa pela tela da tarefa (invisível): regras do formulário e obrigatórios rodam como para o
   usuário
 
 Próximos:
 
-- [ ] Notificações por etapa
 - [ ] Listas e grades ligadas a outra tabela em formulários gerados (hoje: grupo de opções)
-- [ ] Alterar formulário real sem refazer o layout (incluir, renomear e tirar campos no próprio export)
 - [ ] Alterar processo existente por partes (etapa, executor, botão, decisão)
 - [ ] Executor "gestor do iniciador" validado em execução
 - [ ] Formulários responsivos

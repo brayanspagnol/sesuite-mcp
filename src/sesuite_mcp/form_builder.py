@@ -35,7 +35,7 @@ def _new(tpl: dict, **kw) -> dict:
 
 
 def build_form(template: dict, idform: str, name: str, table: str, sections: list[dict],
-               header_fields: list[dict] | None = None, width: int = 900) -> dict:
+               header_fields: list[dict] | None = None, width: int = 900, theme: dict | None = None) -> dict:
     """Formulário com cabeçalho (logo, título e quadro de dados), seções e layout em grade de 12 colunas.
 
     sections: [{"title": "Solicitação", "id": "secSolicitacao", "fields": [...]}]. Campos:
@@ -52,11 +52,17 @@ def build_form(template: dict, idform: str, name: str, table: str, sections: lis
       com mais de 2, ficam em pares e o último sozinho ocupa a largura do quadro. O campo com id "status"
       ganha o visual de selo no tema.
     O "id" da seção ou do grupo é o que as regras usam para exibir/ocultar o bloco inteiro.
-    table: identificador da tabela nova (minúsculas, sem espaço)."""
+    table: identificador da tabela nova (minúsculas, sem espaço).
+    theme: cores da marca {"brand": "#rrggbb", "accent": "#rrggbb" (opcional)}, gravadas no rótulo do portador do
+      tema; a regra {"theme": true} e a prévia usam essas cores."""
     if not IDENT.match(table):
         raise ValueError("identificador da tabela: minúsculas, números e _, começando por letra (até 30)")
     if not 600 <= width <= 1400:
         raise ValueError("largura do formulário entre 600 e 1400 px")
+    theme = theme or {}
+    if theme and (set(theme) - {"brand", "accent"} or "brand" not in theme or
+                  not all(isinstance(v, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", v) for v in theme.values())):
+        raise ValueError('theme: {"brand": "#rrggbb", "accent": "#rrggbb"} (accent opcional)')
     doc = copy.deepcopy(template)
     F = doc["form"]
     main = F["oidentity"]
@@ -203,8 +209,9 @@ def build_form(template: dict, idform: str, name: str, table: str, sections: lis
         for f in sec["fields"]:
             (aux.children if f.get("hidden") else visible).append(node(f))
         secs.append(layout.Node("group", [panel(sec["title"], sid)], visible))
-    # portador do tema visual: a regra {"theme": true} injeta o CSS no lugar do texto dele
-    aux.children.append(layout.Node("button", [_new(items_tpl[seform.LABEL], fgtype=seform.BUTTON, nmlabel="Tema",
+    # portador do tema visual: a regra {"theme": true} injeta o CSS no lugar do texto dele; o rótulo guarda as cores
+    carrier = " ".join(["Tema", *(theme[k] for k in ("brand", "accent") if k in theme)])
+    aux.children.append(layout.Node("button", [_new(items_tpl[seform.LABEL], fgtype=seform.BUTTON, nmlabel=carrier,
                                                      idstruct="cssTema")], label="Tema"))
     for n in aux.children:  # área auxiliar: os itens ficam ocultos na tela de execução
         for it in n.items:

@@ -73,15 +73,24 @@ Outros tipos: número 2, data 2, hora 2, caixa de seleção 3, botão 2, texto l
 
 ## Tema visual
 
-Os formulários grandes usam CSS próprio para destacar legendas, títulos e botões. O MCP faz igual: a regra
+O tema segue a skill de design (`src/sesuite_mcp/skill_design/SKILL.md`, recurso `sesuite://design-visual`):
+formulário como documento de trabalho, cores da marca e nada de visual genérico (faixa lateral colorida,
+gradiente, cor fora da marca, sombra pesada, maiúsculas gritando). As cores vêm do logo:
+
+```python
+se_build_form(..., theme={"brand": "#007067", "accent": "#71bf44"})
+```
+
+e a regra
 
 ```json
 {"on": "carregar", "then": {"theme": true}}
 ```
 
-injeta o CSS no botão oculto `cssTema` (criado por `se_build_form`): título de seção numa faixa azul,
-subgrupos com legenda azul, cabeçalho com barra no topo, campos só leitura em cinza claro, o campo `status`
-como selo, anel de foco nos campos e botões azuis.
+injeta o CSS no botão oculto `cssTema`: títulos de seção na cor da marca com um fio fino embaixo, fio de 2 px
+sob o cabeçalho, campos só leitura em cinza, o campo `status` como selo, anel de foco visível e botões na cor da
+marca. Os tons são derivados da cor da marca com contraste AA. Sem cores, o tema sai no azul padrão; num
+formulário exportado do SE (que não guarda as cores), passe-as na regra: `{"theme": {"brand": "#hex"}}`.
 
 ## Propriedades dos campos
 

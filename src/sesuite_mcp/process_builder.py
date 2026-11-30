@@ -7,11 +7,21 @@ automática, com formulário vinculado na ação, e eventos de fim com situaçã
 Para decisões automáticas o modelo precisa de um gateway exclusivo (losango XOR).
 """
 import copy
+import html
 import re
+import uuid
 
 from .formats import seform
 
-ACT, START, END, XOR, LINK_SEND, LINK_RECV = "1", "5", "34", "9", "40", "41"
+ACT, START, END, XOR, LINK_SEND, LINK_RECV, MSG = "1", "5", "34", "9", "40", "41", "23"
+# destinatário de notificação (pmstructnotifylist.fgaccesstype): equipe, iniciador, executor de outra etapa e campo
+# do formulário com a matrícula (o executor da própria atividade, 6, vem do modelo); eventos
+# (pmnotifyassocctrl.cdaccessrolefield) da atividade: início, término, alerta de vencimento e de atraso;
+# 5 = destinatário do e-mail do evento de mensagem
+TO_TEAM, TO_STARTER, TO_STEP, TO_FIELD = "1", "30", "32", "41"
+ON_START, ON_FINISH, ON_DUE, ON_LATE, ON_MESSAGE = "1", "2", "3", "4", "5"
+PROCESS_MAIL = {"start": "fgmailstartmanager", "finish": "fgmailfinishuser", "cancel": "fgmailcancel"}
+LINK_TOKEN = "<#getViewInstanceLink(Clique aqui)#>"
 EXEC_STARTER, EXEC_TEAM = "4", "1"  # executor = iniciador do workflow | equipe
 FINISHED, CANCELED = "@finalizado", "@cancelado"
 _END_STATUS = {FINISHED: r"finaliz|conclu|encerr", CANCELED: r"cancel"}
@@ -35,18 +45,56 @@ BELOW, ABOVE, CENTER = "11", "13", "9"  # posição do rótulo (fgposlabel): aba
 LANE_W, CANCEL_W, ROW_H, AW, AH, EV, LABEL_W = 340, 240, 190, 130, 80, 40, 100
 
 
-def _minutes(step: dict) -> str:
-    """Prazo da etapa em minutos, como o SE grava (qthours). Sem prazo: 0, como nos processos reais."""
-    d = step.get("deadline")
-    if d is None:
-        return "0"
+def _duration(d, what: str, least: int = 1) -> str:
+    """{"hours": n} ou {"days": n} em minutos, como o SE grava."""
     if not isinstance(d, dict) or len(d) != 1 or not d.keys() <= {"hours", "days"}:
-        raise ValueError(f"etapa '{step['name']}': deadline deve ser {{'hours': n}} ou {{'days': n}}")
+        raise ValueError(f"{what} deve ser {{'hours': n}} ou {{'days': n}}")
     (unit, n), = d.items()
     if isinstance(n, bool) or not isinstance(n, (int, float)) or n <= 0:
-        raise ValueError(f"etapa '{step['name']}': prazo deve ser um número positivo")
+        raise ValueError(f"{what}: prazo deve ser um número positivo")
     # shortcut: dia = 8 h úteis (os reais só usam horas: 120/240/480/960 min); confirmar a conta no SE
-    return str(round(n * 60 * (8 if unit == "days" else 1)))
+    m = round(n * 60 * (8 if unit == "days" else 1))
+    if m < least:
+        raise ValueError(f"{what}: o SE agenda avisos com no mínimo {least} minutos")
+    return str(m)
+
+
+def _minutes(step: dict) -> str:
+    """Prazo da etapa em minutos (qthours). Sem prazo: 0, como nos processos reais."""
+    d = step.get("deadline")
+    return "0" if d is None else _duration(d, f"etapa '{step['name']}': deadline")
+
+
+def _notify(step: dict) -> tuple[list[str], dict]:
+    """Avisos por e-mail ao executor da etapa: eventos da lista de notificados e campos de alerta da atividade."""
+    n = step.get("notify")
+    if not n:
+        return [], {}
+    if n is True:
+        return [ON_START], {}
+    where = f"etapa '{step['name']}': notify"
+    if not isinstance(n, dict) or set(n) - {"start", "finish", "due", "late"}:
+        raise ValueError(f"{where} aceita true ou {{'start', 'finish', 'due', 'late'}} (avisos ao executor da etapa; "
+                         "para avisar outras pessoas use uma etapa de mensagem)")
+    if not all(isinstance(n.get(k, False), bool) for k in ("start", "finish")):
+        raise ValueError(f"{where}: 'start' e 'finish' são true ou false")
+    if ("due" in n or "late" in n) and not step.get("deadline"):
+        raise ValueError(f"{where}: 'due' e 'late' dependem do prazo da etapa ('deadline')")
+    alert = {}
+    if "due" in n:  # aviso X antes do vencimento
+        alert.update(qtminutesduedate=_duration(n["due"], f"{where}.due", 15), fgduedateunit="1")
+    late = n.get("late")
+    if isinstance(late, dict):  # o 1º aviso sai no vencimento; repete a cada 'every', no máximo 'times' vezes
+        times = late.get("times")
+        if set(late) != {"every", "times"} or isinstance(times, bool) or not isinstance(times, int) or times < 1:
+            raise ValueError(f"{where}.late: true ou {{'every': {{'hours': n}}, 'times': n}}")
+        alert.update(fgdelayreoccur="1", qtminutesdelayreo=_duration(late["every"], f"{where}.late.every", 15),
+                     fgdelayunitreo="1", qtdelaynotific=str(times))
+    elif not isinstance(late, (bool, type(None))):
+        raise ValueError(f"{where}.late: true ou {{'every': {{'hours': n}}, 'times': n}}")
+    events = [e for e, k in ((ON_LATE, "late"), (ON_DUE, "due"), (ON_FINISH, "finish"), (ON_START, "start"))
+              if n.get(k, k == "start")]
+    return events, alert
 
 
 def _text_box(text: str, cx: float, cy: float, pos: str, width: float = LABEL_W) -> tuple:
@@ -144,6 +192,11 @@ class _Condition:
             js.append(f"_se{v} = String(op.getNmFieldEntityValue(oid,'{ent}','{att}') ) ;")
         return reads[col]
 
+    def message_text(self, text: str) -> str:
+        """Texto de e-mail com as variáveis do SE: {campo} = valor do campo na instância, {link} = link da instância."""
+        return re.sub(r"\{(\w+)\}", lambda m: LINK_TOKEN if m.group(1) == "link"
+                      else f"<#getFieldValue({self.table}, {self.col(m.group(1))})#>", text)
+
     def executor_formula(self, field: str) -> tuple[str, str]:
         """Fórmula de executor (como no ALTERAREXECUTOR dos processos reais): a etapa vai para o usuário cuja
         matrícula está no campo (login não funciona); se o campo estiver vazio, fica com o executor da etapa."""
@@ -227,7 +280,8 @@ def build_linear(template: dict, identifier: str, name: str, steps: list[str], f
 
 
 def build_process(template: dict, identifier: str, name: str, steps: list[dict], form_doc: dict,
-                  description: str | None = None, security: dict | None = None) -> dict:
+                  description: str | None = None, security: dict | None = None,
+                  process_mail: dict | None = None) -> dict:
     """Processo com raias por executor e o formulário `form_doc` em todas as etapas.
 
     steps: [{"name": "Triagem", "executor": {"team": "TI*", "name": "Equipe TI"},
@@ -237,8 +291,19 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
                 {"name": "Sim", "when": {"field": "prioridade", "equals": "Alta"}, "to": "Atendimento urgente"},
                 {"name": "Não", "to": "Atendimento normal"}]}, ...]
     deadline: prazo da etapa, {"hours": n} ou {"days": n} (dia = 8 h úteis); sem ele, a etapa não tem prazo.
-    description: instruções da etapa (descrição da atividade). "notify": true liga o aviso ao executor.
+    description: instruções da etapa (descrição da atividade).
+    notify (e-mail ao executor da etapa): true = quando a etapa chega; ou {"start": true (padrão), "finish": bool,
+    "due": {"hours": n} (aviso n antes do vencimento), "late": true | {"every": {"hours": n}, "times": k} (aviso no
+    vencimento, repetido a cada n até k vezes)}; "due" e "late" exigem "deadline"; mínimo de 15 minutos.
+    Etapa de mensagem (evento de e-mail no fluxo, sem tarefa): {"name": "Avisar conclusão", "to": "@finalizado",
+    "message": {"to": ["iniciador", {"team": "<equipe>"}, {"field": "<campo com a matrícula>"},
+    {"step": "<etapa>"}], "subject": "Card {numcard} concluído", "body": "Texto...\n{link}"}}: segue para "to"
+    (padrão: o próximo item da lista); {campo} vira o valor do campo na instância e {link}, o link da instância;
+    {"step": X} avisa quem executou a etapa X. Aponte botões ou ramos para ela pelo nome.
     description (argumento): descrição do processo.
+    process_mail (argumento): {"start": bool, "finish": bool, "cancel": bool}: e-mails do próprio SE ao iniciar
+    (para o responsável pelo processo, security.owner), ao encerrar (para o iniciador) e ao cancelar (iniciador,
+    gestor do workflow e executores); sem ele, vale o do modelo.
     Desenho: rótulo nos ramos das decisões e nos fluxos de etapas com mais de um botão; fluxo direto que não
     passa sem atravessar outra etapa vira par de links, como os retornos e o cancelamento.
     Ação com "skip_required": true (ex.: Devolver, Cancelar) não cobra os campos obrigatórios.
@@ -267,8 +332,8 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
         raise ValueError("os nomes das etapas precisam ser únicos")
     if any(len(n) > 50 for n in names):
         raise ValueError("nomes de etapa com até 50 caracteres (viram o identificador da atividade)")
-    if "decision" in steps[0]:
-        raise ValueError("o processo precisa começar por uma etapa, não por uma decisão")
+    if "decision" in steps[0] or "message" in steps[0]:
+        raise ValueError("o processo precisa começar por uma etapa, não por uma decisão ou mensagem")
     plan = []
     for i, s in enumerate(steps):
         nxt = names[i + 1] if i + 1 < len(steps) else FINISHED
@@ -277,6 +342,13 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
             if len(branches) < 2 or "when" in branches[-1] or any("when" not in b for b in branches[:-1]):
                 raise ValueError(f"decisão '{s['name']}': ao menos 2 ramos, todos com 'when' menos o último (padrão)")
             outs = branches
+        elif "message" in s:
+            m = s["message"]
+            if (not isinstance(m, dict) or set(m) - {"to", "subject", "body"} or not isinstance(m.get("to"), list)
+                    or not m["to"] or not isinstance(m.get("subject"), str) or not m["subject"].strip()
+                    or not isinstance(m.get("body", ""), str)):
+                raise ValueError(f"mensagem '{s['name']}': {{'to': [destinatários], 'subject': '...', 'body': '...'}}")
+            outs = [{"to": s.get("to", nxt)}]
         else:
             outs = s.get("actions") or [{"name": "Avançar", "to": nxt}]
         for a in outs:
@@ -296,6 +368,9 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
     instances = sec.get("instances", "process")
     if instances not in ("process", "starter"):
         raise ValueError("security.instances: 'process' ou 'starter'")
+    mail = {} if process_mail is None else process_mail
+    if not isinstance(mail, dict) or set(mail) - set(PROCESS_MAIL) or not all(isinstance(v, bool) for v in mail.values()):
+        raise ValueError("process_mail: {'start': bool, 'finish': bool, 'cancel': bool}")
 
     T = template["data"]["PROCESS"][0]
     P = copy.deepcopy(T)
@@ -316,6 +391,13 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
                           f"evento de fim com situação '{k[1:]}'") for k in used_ends}
     acl_tpl = [x for x in T["pmstructnotifylistList"] if x["cdstruct"] == act_tpl["cdstruct"]]
     ctrl_tpl = [x for x in T["pmnotifyassocctrlList"] if x["cdstruct"] == act_tpl["cdstruct"]]
+    notify_of = {s["name"]: _notify(s) for s in steps if "decision" not in s and "message" not in s}
+    exec_lists = {x["cdaccesslist"] for x in ctrl_tpl if x["cdaccessrolefield"] == ON_START}  # lista "Executor"
+    if not exec_lists and any(ev for ev, _ in notify_of.values()):
+        raise TemplateError("a atividade-modelo não tem a lista de notificação do executor (evento Início)")
+    msg_tpl = next((v for v in structs.values() if v["fgtype"] == MSG), None)
+    if msg_tpl is None and any("message" in s for s in steps):
+        raise TemplateError("o processo-modelo não tem evento de mensagem (e-mail) para servir de modelo")
     action_tpl = _first((a for a in T["structActionList"] if a["cdstruct"] == act_tpl["cdstruct"]), "ação na atividade-modelo")
     actform_tpl = _first((a for a in T["structActionFormList"] if a["cdstruct"] == act_tpl["cdstruct"]), "formulário na ação")
     flow_tpl = _first(T["sequenceFlowList"].values(), "fluxo")
@@ -346,7 +428,7 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
         return teams[t["team"]]
 
     for s, _ in plan:
-        if "decision" in s:
+        if "decision" in s or "message" in s:
             continue
         ex, lane_key = s.get("executor") or "iniciador", None
         if isinstance(ex, dict) and ex.get("field"):  # quem executa vem do formulário; a reserva é o executor gravado
@@ -383,7 +465,7 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
     # nós (a posição vem depois, no desenho)
     start = node_from(start_tpl)
     style(start, START, BELOW, 60)
-    nodes, activities, gen, acts, gws, node_lane = {}, {}, {}, [], [], {}
+    nodes, activities, gen, acts, gws, msgs, node_lane, rich = {}, {}, {}, [], [], [], {}, {}
     prev_lane = lane_of[names[0]]
     for s, _ in plan:
         step = s["name"]
@@ -393,17 +475,36 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
             nodes[step], node_lane[step] = g, prev_lane
             gws.append(g)
             continue
+        if "message" in s:  # e-mail de texto (sem modelo HTML, anexos ou alvo)
+            m = s["message"]
+            subject = cond.message_text(m["subject"])
+            if len(subject) > 255:
+                raise ValueError(f"mensagem '{step}': assunto com até 255 caracteres (já com as variáveis)")
+            oid = uuid.uuid4().hex if m.get("body") else None
+            if oid:
+                rich[oid] = "".join(f"<p>{html.escape(cond.message_text(x), quote=False) or '<br>'}</p>"
+                                    for x in m["body"].splitlines())
+            e = node_from(msg_tpl, idstruct=step, fgexecutortype=EXEC_STARTER, cdteam=None, cdrole=None, cduser=None,
+                          fgnotification="1", fgnotifytype="1", fgmessagetype="1", nmmessagesubject=subject,
+                          oidmessage=oid, dsmessage=None, cdtemplatefile=None, cdnotification=None,
+                          cdstructmessage=None, fginstanceattach="0", cdstructattach=None, fgdocfile="0",
+                          cdstructdocfile=None, fgformattach="0", cdproctarget=None, ideventcode=None)
+            style(e, "link", BELOW, LABEL_W)
+            nodes[step], node_lane[step] = e, prev_lane
+            msgs.append(e)
+            continue
         prev_lane, who = lane_of[step], exec_of[step]
         team, minutes, desc = teams.get(who), _minutes(s), s.get("description")
         if desc is not None and not isinstance(desc, str):
             raise ValueError(f"etapa '{step}': description deve ser texto")
+        events, alert = notify_of[step]
         a = node_from(act_tpl)
         cdact, cdgen = nid(), nid()
         a.update(nmactivity=step, cdactivity=cdact, idstruct=step, idactivity=step,
                  fgexecutortype=EXEC_TEAM if team else EXEC_MANAGER if who == "gestor" else EXEC_STARTER,
                  cdteam=team["cdteam"] if team else None, cdformulaexecutor=None, cdrole=None,
-                 fgnotification="1" if s.get("notify") else "2", cdobjectassocgroup=None, cdassoc=None, cdmapping=None,
-                 qthours=minutes, txactivity=desc, fgfillcolor="1")
+                 fgnotification="1" if events else "2", cdobjectassocgroup=None, cdassoc=None, cdmapping=None,
+                 qthours=minutes, txactivity=desc, fgfillcolor="1", **alert)
         style(a, ACT, CENTER, AW)
         ex = s.get("executor")
         if isinstance(ex, dict) and ex.get("field"):
@@ -427,7 +528,15 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
     for s, outs in plan:
         for i, o in enumerate(outs):
             edges.append((s["name"], i, o["to"], o))
-    jump = lambda src, dst: dst == CANCELED or (dst in index and index[dst] <= index[src])
+    # a mensagem fica na raia de quem a dispara (a primeira origem); a que leva ao cancelamento fica na raia
+    # Cancelamento e recebe os botões por links, como o próprio cancelamento
+    to_cancel = {src for src, _, dst, _ in edges if dst == CANCELED and "message" in steps[index[src]]}
+    for e in msgs:
+        src = next((src for src, _, dst, _ in edges if dst == e["idstruct"]), None)
+        if e["idstruct"] in to_cancel or src:
+            node_lane[e["idstruct"]] = "cancelamento" if e["idstruct"] in to_cancel else node_lane[src]
+    jump = lambda src, dst: (dst in to_cancel or (dst == CANCELED and src not in to_cancel)
+                             or (dst in index and index[dst] <= index[src]))
     use_links = all(link_tpl.values())
     if any(dst == CANCELED for _, _, dst, _ in edges):
         lanes["cancelamento"] = {**copy.deepcopy(lane_tpl), "cdlane": nid(), "nmlane": "Cancelamento"}
@@ -451,10 +560,14 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
 
     put(names[0], 0)
     for item in [*names[1:], *[k for k in ends if k != CANCELED]]:
+        if item in to_cancel:
+            continue
         preds = [src for src, _, dst, _ in edges if dst == item and src in row and not jump(src, dst)]
         put(item, max((row[p] + (node_lane[p] == node_lane[item]) for p in preds), default=max(row.values()) + 1))
     if CANCELED in ends:
         row["@receber"] = 0
+        for m in sorted(to_cancel, key=index.get):
+            put(m, 1)
         put(CANCELED, 1)
 
     order_lanes = list(lanes)
@@ -490,6 +603,8 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
     box(start, fx - AW / 2 - 50, fy, EV, EV, node_lane[names[0]])  # início à esquerda da primeira etapa
     solid(start, start.get("idstruct"), BELOW, 60)
 
+    msg_cds = {e["cdstruct"] for e in msgs}
+
     def cost(pts, own=()):
         """Custo de um traçado: atravessar etapa, evento ou rótulo é proibitivo; correr por cima de outro fluxo é
         ruim; cruzar, tolerável; curvas e comprimento desempatam."""
@@ -497,8 +612,9 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
         for p, q in zip(pts, pts[1:]):
             c += (abs(p[0] - q[0]) + abs(p[1] - q[1])) / 100
             for r in rects:
-                if r[4].rstrip("#") in own and r[4].endswith("#"):
-                    continue  # rótulo do próprio nó (ex.: decisão com o fluxo entrando por cima)
+                if r[4].rstrip("#") in own and r[4].endswith("#") and r[4].rstrip("#") not in msg_cds:
+                    continue  # rótulo do próprio nó (ex.: decisão com o fluxo entrando por cima); a mensagem
+                    # tem o rótulo embaixo e a saída não pode passar por ele
                 c += 1000 * _hits(p, q, r, -1 if r[4] in own else 4)
             c += sum(_overlap((p, q), sg) for sg in segs)
         return c
@@ -583,6 +699,8 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
         below = [((cx + o, y + h + 45), [(cx + o, y + h), (cx + o, y + h + 25)], BELOW) for o in d]
         above = [((cx + o, y - 45), [(cx + o, y), (cx + o, y - 25)], ABOVE) for o in d]
         opts = [*above[::-1], *left, *right, *below[::-1]] if receive else [*right, *below, *above, *left]
+        if n["fgtype"] == MSG:  # o rótulo da mensagem fica embaixo: ao lado, o do link vai para cima
+            opts += [(p, c, ABOVE) for p, c, _ in (*right, *left)]
 
         def score(i_opt):
             i, ((lx_, ly_), conn, pos) = i_opt
@@ -604,7 +722,7 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
             else:
                 label = f"Receber {dst}"
                 cx, cy, conn, pos = spot(nodes[dst], label, receive=True)
-                r = link_node(LINK_RECV, label, node_lane[dst], cx, cy, pos, False)
+                r = link_node(LINK_RECV, label, node_lane[dst], cx, cy, pos, dst in to_cancel)
                 link(r, nodes[dst], conn)
             receivers[dst] = r
         return receivers[dst]
@@ -650,14 +768,14 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
     via_links.sort(key=lambda e: (index[e[0]], e[1]))
     for src, i, dst, o in via_links:
         r = receiver(dst)
-        is_dec = "decision" in steps[index[src]]  # o ramo vai no fluxo; o link diz para onde
-        label = ("Cancelar" if dst == CANCELED else f"Para {dst}") if is_dec else o["name"]
+        st = steps[index[src]]  # sem botão (decisão ou mensagem), o link diz para onde; o ramo vai no fluxo
+        label = o["name"] if "decision" not in st and "message" not in st else "Cancelar" if dst == CANCELED else f"Para {dst}"
         sx, sy, conn, pos = spot(nodes[src], label, receive=False)
-        snd = link_node(LINK_SEND, label, node_lane[src], sx, sy, pos, dst == CANCELED)
+        snd = link_node(LINK_SEND, label, node_lane[src], sx, sy, pos, dst == CANCELED or dst in to_cancel)
         rx, ry, _, _ = geo(r)
         link(snd, r, [(sx, sy), (rx + EV / 2, ry + EV / 2)], fghidden="1")  # ligação invisível
         f = out_flow[(src, i)] = link(nodes[src], snd, conn, **extra_of(src, i, o))
-        if is_dec:
+        if "decision" in st:
             flow_label(f, caption(src, o), conn)
 
     total_h = max(r[3] for r in rects) - ly + 40
@@ -673,7 +791,7 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
     optional = _optional_formula(form_doc)
     for s, outs in plan:
         a = nodes[s["name"]]
-        if "decision" in s:
+        if "decision" in s or "message" in s:
             continue
         for n, act in enumerate(outs, 1):
             f = out_flow[(s["name"], n - 1)]
@@ -692,26 +810,71 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
     for i, n in enumerate([*links, *ends.values()], len(order)):
         n.update(nrorder=str(i), nrstruct=str(i + 1))
 
+    # lista de acesso do executor: o SE cria duas por atividade e não habilita a próxima sem elas; a que tem o
+    # evento Início é a lista de notificação do executor e ganha um registro por evento pedido em notify
+    acl = [{**copy.deepcopy(x), "cdstruct": a["cdstruct"]} for a in acts for x in acl_tpl]
+    ctrl = []
+    for a in acts:
+        events, done = notify_of[a["idstruct"]][0], set()
+        for x in ctrl_tpl:
+            if events and x["cdaccesslist"] in exec_lists:
+                if x["cdaccesslist"] not in done:
+                    done.add(x["cdaccesslist"])
+                    ctrl += [{**x, "cdstruct": a["cdstruct"], "cdaccessrolefield": e} for e in events]
+            else:
+                ctrl.append({**copy.deepcopy(x), "cdstruct": a["cdstruct"]})
+    oid_attrs, oid_ents = {}, {}
+    row_tpl = {**dict.fromkeys(acl_tpl[0] if acl_tpl else ()), "fgpermission": "1",
+               "cdproc": T.get("cdproc"), "cdrevision": T.get("cdrevision")}
+    for s in steps:
+        if "message" not in s:
+            continue
+        e = nodes[s["name"]]
+        for i, who in enumerate(s["message"]["to"], 1):
+            row = {**row_tpl, "cdstruct": e["cdstruct"], "cdaccesslist": str(i), "nrsequence": str(i)}
+            if who == "iniciador":
+                row["fgaccesstype"] = TO_STARTER
+            elif isinstance(who, dict) and set(who) <= {"team", "name"} and isinstance(who.get("team"), str) and who["team"]:
+                row.update(fgaccesstype=TO_TEAM, cdteam=add_team(who)["cdteam"])
+            elif isinstance(who, dict) and set(who) == {"step"} and isinstance(who["step"], str) and who["step"] in notify_of:
+                row.update(fgaccesstype=TO_STEP, cdbasestruct=nodes[who["step"]]["cdstruct"])
+            elif isinstance(who, dict) and set(who) == {"field"} and isinstance(who["field"], str):
+                col = cond.col(who["field"])  # o campo guarda a matrícula, como no executor por campo
+                at, ent = cond.attrs[col]["oidattrmodel"], form_doc["form"]["oidentity"]
+                row.update(fgaccesstype=TO_FIELD, oidattributemodel=at, oidentitymodel=ent)
+                oid_attrs[at], oid_ents[ent] = {"idname": col, "oid": at}, {"idname": cond.table, "oid": ent}
+            else:
+                raise ValueError(f"mensagem '{s['name']}': destinatário {who!r} inválido; use 'iniciador', "
+                                 "{'team': '<equipe>'}, {'field': '<campo com a matrícula>'} ou {'step': '<etapa>'}")
+            acl.append(row)
+            ctrl.append({"cdaccesslist": str(i), "cdaccessrolefield": ON_MESSAGE, "cdstruct": e["cdstruct"]})
+
     process_gen = T["processData"]["pmactivity"].get("cdgenactivity")
     P.update(
         laneList={lane["cdlane"]: lane for lane in lanes.values()},
         itemList={s["cdstruct"]: s for s in [*acts, *gws]},
-        eventList={start["cdstruct"]: start},
+        eventList={n["cdstruct"]: n for n in [start, *msgs]},
         elmStructList={n["cdstruct"]: n for n in [*links, *ends.values()]},
         sequenceFlowList=flows, structActionList=actions, structActionFormList=actforms, formAssocList=formassoc,
         activityList=activities,
         gnActivityList={**gen, **{k: v for k, v in T["gnActivityList"].items() if k == process_gen}},
         _codeActivityList=list(activities),
-        # lista de acesso do executor: o SE cria duas por atividade e não habilita a próxima sem elas
-        pmstructnotifylistList=[{**copy.deepcopy(x), "cdstruct": a["cdstruct"]} for a in acts for x in acl_tpl],
-        pmnotifyassocctrlList=[{**copy.deepcopy(x), "cdstruct": a["cdstruct"]} for a in acts for x in ctrl_tpl],
+        pmstructnotifylistList=acl, pmnotifyassocctrlList=ctrl,
         formulaList=formulas, formulaFormList=action_formulas, objectassocList={}, objectassocgroupList={},
         exportFormulaForm={**optional[2], "cdproc": T.get("cdproc")} if action_formulas else T.get("exportFormulaForm"),
         exportFormula=cond.export(T.get("cdproc")),
         teamList={t["cdteam"]: t for t in teams.values()},
         processFormList={form["oidform"]: {**copy.deepcopy(procform_tpl), **form}},
     )
+    if msgs:  # corpo dos e-mails, pelo oidmessage do evento
+        P["richTextList"] = rich
+    if oid_attrs:  # campos usados como destinatário: o import liga pelo idname
+        P.update(oidAttribList=oid_attrs, oidEntityList=oid_ents)
     pd = P["processData"]
+    for k, v in mail.items():
+        pd["pmprocess"][PROCESS_MAIL[k]] = "1" if v else "0"
+    if any(mail.values()):
+        pd["pmprocess"]["fgprocnotification"] = "1"  # chave geral do serviço de notificação do processo
     for fields, team, recs in ((WF_MANAGER, manager, ("pmprocess", "pmactrevision")), (OWNER, owner, ("pmprocess",))):
         if team:
             for r in recs:

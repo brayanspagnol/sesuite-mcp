@@ -8,10 +8,12 @@ códigos internos.
 Cada evento (ao carregar, ao salvar, ao alterar um campo, clique em um botão) guarda uma única fórmula; por
 isso as regras declarativas do mesmo evento são juntadas em uma fórmula só.
 """
+import colorsys
 import json
 import re
 import urllib.parse as up
 from pathlib import Path
+from string import Template
 
 from . import api
 from .api import SEError
@@ -35,28 +37,106 @@ SOURCES = {  # valores do contexto do workflow; o compilador do servidor só ace
 }
 OPTION_NAMES = {"ATIVIDADE": ("Identificador", "Nome"), "USUARIOLOGADO": ("Login", "Matrícula", "Nome", "Código"),
                 "INICIADOR": ("Login", "Matrícula", "Nome"), "SOLICITANTE": ("Login", "Matrícula", "Nome")}
-THEME_CSS = (  # tema dos formulários gerados (ids do form_builder); sem aspas simples e sem quebra de linha, vai num texto
-    "<style>fieldset{border:1px solid #d3dde7!important;border-radius:8px;box-shadow:0 1px 3px rgba(16,42,67,.08)}"
-    "legend{color:#1f4e79!important;font-weight:bold!important;font-size:12px!important;padding:0 6px}"
-    "legend[id^=fieldset_legend_sec]{background:#1f4e79;color:#fff!important;font-size:11px!important;"
-    "padding:3px 12px;border-radius:4px;text-transform:uppercase;letter-spacing:.6px}"
-    "#fieldset_legend_secCabecalho,#fieldset_legend_secDadosCabecalho{display:none}"
-    "#div_secCabecalho fieldset{border-top:4px solid #1f4e79!important}"
-    "#div_secDadosCabecalho fieldset{background:#f5f8fb;box-shadow:none}"
-    "#div_lblTitulo{color:#102a43!important;font-weight:600}"
-    ".divlabel,label.default span{color:#334e68}"
-    "input.default,textarea.default{border:1px solid #bccad6!important;border-radius:4px!important}"
-    "input[readonly],textarea[readonly],input:disabled,textarea:disabled{background:#eef2f6!important;"
-    "color:#243b53!important;border-color:#d9e2ec!important}"
-    "#div_status input,input[label=Status],input[label=Situação]{background:#e3effb!important;color:#1f4e79!important;font-weight:bold;text-align:center;"
-    "border:1px solid #9fc3e7!important;border-radius:12px!important}"
-    "input:focus,textarea:focus,select:focus{border-color:#1f6fb2!important;box-shadow:0 0 0 3px rgba(31,111,178,.18);"
-    "outline:none}"
-    "button:not(.defaultZoom){background:#1f6fb2!important;color:#fff!important;border:1px solid #185a91!important;"
-    "border-radius:4px!important;font-weight:bold;cursor:pointer;box-shadow:0 1px 2px rgba(16,42,67,.2)}"
+THEME_KEYS = ("brand", "brand_dark", "accent", "tint", "tint_line", "ink", "ink_2", "muted", "field", "line", "surface")
+_HEX = re.compile(r"#[0-9a-fA-F]{6}")
+_AA = {"brand": 4.5, "brand_dark": 4.5, "ink": 4.5, "ink_2": 4.5, "muted": 4.5, "field": 3}  # contraste mínimo com o branco
+# tema dos formulários gerados: só seletores do DOM do SE (fieldset/legend#fieldset_legend_<id>, div#div_<id>,
+# .divlabel, input.default, button nobr); sem aspas simples e sem quebra de linha, porque vai num texto de fórmula
+_THEME = Template(
+    "<style>fieldset{border:0!important;border-radius:0!important;box-shadow:none!important;background:none!important}"
+    "legend{display:block;width:100%;box-sizing:border-box;padding:0 0 3px!important;border-bottom:1px solid $line;"
+    "color:$ink_2!important;font-size:12px!important;font-weight:600!important;text-transform:none;letter-spacing:0}"
+    "legend[id^=fieldset_legend_sec]{color:$brand_dark!important;font-size:14px!important;border-bottom-color:$tint_line}"
+    "#fieldset_legend_secCabecalho,#fieldset_legend_secDadosCabecalho,legend:empty{display:none}"
+    "#div_secCabecalho fieldset{border-bottom:2px solid $accent!important}"
+    "#div_secDadosCabecalho fieldset{border:1px solid $line!important;border-radius:3px!important}"
+    "#div_lblTitulo{color:$ink!important;font-weight:600}"
+    ".divlabel,label.default span{color:$ink_2}"
+    "input.default,textarea.default{border:1px solid $field!important;border-radius:3px!important;color:$ink;"
+    "font-variant-numeric:tabular-nums}"
+    "input[readonly],textarea[readonly],input:disabled,textarea:disabled{background:$surface!important;"
+    "color:$ink!important;border-color:$line!important}"
+    "#div_status input,input[label=Status],input[label=Situação]{background:$tint!important;color:$brand_dark!important;"
+    "border:1px solid $tint_line!important;border-radius:3px!important;font-weight:600;text-align:center}"
+    "input:focus,textarea:focus,select:focus{outline:2px solid $brand!important;outline-offset:1px;"
+    "border-color:$brand!important;box-shadow:none!important}"
+    "input[type=checkbox],input[type=radio]{accent-color:$brand}"
+    "input[type=checkbox]:focus-visible+label,input[type=radio]:focus-visible+label{outline:2px solid $brand;outline-offset:2px}"
+    "button:not(.defaultZoom){background:$brand!important;color:#fff!important;border:1px solid $brand!important;"
+    "border-radius:3px!important;font-weight:600;cursor:pointer;box-shadow:none}"
     "button:not(.defaultZoom) nobr{color:#fff}"
-    "button:not(.defaultZoom):hover{background:#2a82cf!important}"
-    "button:disabled{opacity:.5;cursor:default}</style>")
+    "button:not(.defaultZoom):hover{background:$brand_dark!important;border-color:$brand_dark!important}"
+    "button:focus-visible{outline:2px solid $brand_dark;outline-offset:2px}"
+    "button:not(.defaultZoom):disabled{background:$surface!important;color:$muted!important;border-color:$line!important;"
+    "cursor:not-allowed}"
+    "button:disabled nobr{color:$muted}</style>")
+
+
+def _rgb(c: str) -> tuple:
+    return tuple(int(c[i:i + 2], 16) / 255 for i in (1, 3, 5))
+
+
+def _hex(rgb) -> str:
+    return "#" + "".join(f"{round(v * 255):02x}" for v in rgb)
+
+
+def contrast(a: str, b: str = "#ffffff") -> float:
+    """Razão de contraste WCAG entre duas cores #rrggbb."""
+    lum = lambda c: sum(w * (v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4)
+                        for w, v in zip((.2126, .7152, .0722), _rgb(c)))
+    hi, lo = sorted((lum(a), lum(b)), reverse=True)
+    return (hi + .05) / (lo + .05)
+
+
+def _tone(h: float, l: float, s: float, ratio: float) -> str:
+    """Mesma matiz, escurecendo até o contraste pedido com o branco."""
+    while True:
+        c = _hex(colorsys.hls_to_rgb(h, max(l, 0), s))
+        if contrast(c) >= ratio or l <= 0:
+            return c
+        l -= .005
+
+
+def _mix(c: str, w: float) -> str:
+    return _hex(tuple(v * w + 1 - w for v in _rgb(c)))
+
+
+def theme_tokens(brand: str | None = None, accent: str | None = None, **over) -> dict:
+    """Cores do tema a partir de 1-2 cores da marca (o logo): a marca escurece até o contraste AA com o branco,
+    brand_dark é a mesma matiz mais escura (títulos de seção, hover), os neutros são cinzas com um toque da matiz
+    da marca e accent (padrão: a cor da marca como veio) só enfeita o fio do cabeçalho. Qualquer token pode ser
+    trocado, desde que passe AA."""
+    if set(over) - set(THEME_KEYS):
+        raise ValueError(f"token de tema desconhecido: {sorted(set(over) - set(THEME_KEYS))}; use {list(THEME_KEYS)}")
+    given = {"brand": brand or "#1f4e79", **({"accent": accent} if accent else {}), **over}
+    bad = [f"{k}={v!r}" for k, v in given.items() if not (isinstance(v, str) and _HEX.fullmatch(v))]
+    if bad:
+        raise ValueError(f"cores do tema no formato #rrggbb: {bad}")
+    h, l, s = colorsys.rgb_to_hls(*_rgb(given["brand"]))
+    ns = min(s, .1)  # neutros: o cinza leva só um toque da matiz (marca cinza, cinza puro)
+    b = given["brand"] if contrast(given["brand"]) >= 4.5 else _tone(h, l, s, 4.5)
+    t = {"brand": b, "brand_dark": _tone(h, colorsys.rgb_to_hls(*_rgb(b))[1], s, min(19, max(7.5, contrast(b) * 1.25))),
+         "accent": given["brand"], "tint": _mix(b, .08), "tint_line": _mix(b, .32),
+         **{k: _tone(h, .98, ns, r) for k, r in (("ink", 13), ("ink_2", 7.5), ("muted", 4.6), ("field", 3.1))},
+         "line": _hex(colorsys.hls_to_rgb(h, .87, ns)), "surface": _hex(colorsys.hls_to_rgb(h, .95, ns * 2))}
+    t.update({k: v for k, v in given.items() if k != "brand"})
+    low = [f"{k} {contrast(t[k]):.1f}:1" for k, r in _AA.items() if contrast(t[k]) < r]
+    if low:
+        raise ValueError(f"contraste com o branco abaixo do AA (texto 4.5, borda de campo 3): {low}")
+    return t
+
+
+def theme_css(tokens: dict | None = None) -> str:
+    """CSS do tema com as cores de theme_tokens (vai no texto do botão oculto cssTema)."""
+    return _THEME.substitute(theme_tokens(**(tokens or {})))
+
+
+def label_tokens(label: str | None) -> dict:
+    """Cores que o se_build_form grava no rótulo do portador do tema ("Tema #marca #destaque")."""
+    return dict(zip(("brand", "accent"), _HEX.findall(label or "")))
+
+
+THEME_CSS = theme_css()
 CODES = json.loads((Path(__file__).parent / "data" / "formula_codes.json").read_text())
 
 
@@ -250,10 +330,12 @@ class _Formula:
                 raise ValueError(f"'{name}' precisa de identificador para receber texto")
             lines.append(f"x = ACAOITEMGRAFICO('{it['id']}';'';{self.value(v)})")
         if a.get("theme"):  # o CSS entra no lugar do texto de um botão oculto e passa a valer na tela toda
-            it = _find(self.items, "cssTema" if a["theme"] is True else a["theme"])
+            t = a["theme"]  # true, o portador ou {"brand": "#hex", ...}; as cores do rótulo do portador são a base
+            it = _find(self.items, t if isinstance(t, str) else "cssTema")
             if not it["id"]:
                 raise ValueError("o portador do tema precisa de identificador")
-            lines.append(f"x = ACAOITEMGRAFICO('{it['id']}';'';{self.value(THEME_CSS)})")
+            css = theme_css({**label_tokens(it["label"]), **(t if isinstance(t, dict) else {})})
+            lines.append(f"x = ACAOITEMGRAFICO('{it['id']}';'';{self.value(css)})")
         if a.get("alert"):
             lines.append(f"x = ALERT({_lit(a['alert'])})")
         for name in ([a["run"]] if isinstance(a.get("run"), str) else a.get("run") or []):

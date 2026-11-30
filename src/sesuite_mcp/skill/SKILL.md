@@ -44,6 +44,9 @@ listas de notificação das etapas não são segurança: quem executa é o execu
 
 ## 2. Desenhar o formulário (`se_build_form`)
 
+Visual: siga a skill de design (`sesuite-form-design`, recurso `sesuite://design-visual`): cores da marca
+(pergunte a cor do logo), nada de faixa lateral colorida, gradiente ou cor fora da marca.
+
 Monte as seções pela ordem em que o processo acontece (mais exatamente, na ordem em que passam a aparecer: uma
 seção oculta no meio deixa um buraco na tela, então o que fica oculto até as últimas etapas vai para o fim;
 um histórico sempre visível pode vir logo depois da primeira seção). Identificador de coluna: até 16 caracteres
@@ -78,7 +81,7 @@ Padrões que funcionam (e testados na tela real):
 
 | Necessidade | Regra |
 |---|---|
-| Visual igual ao dos formulários do SE | `{"on": "carregar", "then": {"theme": true}}` (sempre) |
+| Visual com a cor da marca | `se_build_form(theme={"brand": "#hex"})` + `{"on": "carregar", "then": {"theme": true}}` (sempre) |
 | Cada etapa edita só a sua seção | matriz `{"stages": {"Etapa": {"edit": ["secX"], "require": [...]}}, "readonly_others": true, "hide_future": true}` |
 | Data de abertura, solicitante, início preenchidos uma vez | `carregar` → `fill_once` com `{"from": "hoje"}` / `{"from": "iniciador"}` |
 | Histórico de movimentações | `salvar` → `append` no texto longo com `{"from": "agora"}`, etapa e usuário |
@@ -114,7 +117,11 @@ Confira com `se_preview_process` antes de importar.
 
 - Etapas com botões (`actions`), destinos `@finalizado` / `@cancelado` e retornos.
 - Em toda etapa: `deadline` (`{"hours": n}` ou `{"days": n}`, dia = 8 h úteis) e `description` (instruções
-  para quem executa). `notify: true` manda e-mail ao executor: só com executor de teste.
+  para quem executa).
+- Avisos: `notify` (executor: `true`, ou `start`/`finish`/`due`/`late` com `deadline`), etapas de mensagem
+  (`message` com `to`, `subject`, `body`, `{campo}` e `{link}`) e `process_mail` (início/fim/cancelamento). Marcos
+  do solicitante (devolvido, concluído, cancelado) = botão → etapa de mensagem → destino. Todos mandam e-mail
+  real: nos testes, só "iniciador"; nunca equipe. Conferir envio: histórico de e-mails do SE, pelo nº da instância.
 - Nomes de etapa curtos: aparecem nos links como "Receber <etapa>".
 - `"skip_required": true` em **Devolver** e **Cancelar** (não cobram campos obrigatórios).
 - Decisões automáticas (`decision`) pelo valor dos campos; o último ramo, sem `when`, é o padrão.
@@ -158,10 +165,10 @@ liberada. Confirme com o usuário antes de abrir revisão de algo que não seja 
 2. Mudanças na revisão:
    - **regras**: `se_form_rules` com o arquivo da revisão (mande o conjunto completo de regras);
    - **posição e tamanho**: `se_update_form_layout`;
-   - **incluir, tirar ou mudar campos** (rótulo, tipo, obrigatório): gere o formulário de novo com
-     `se_build_form` (mesmos identificadores de coluna) e `se_import_form(into_form=identificador)`. A tabela é a
-     mesma: colunas de mesmo identificador continuam com os dados, as novas são criadas. Os itens e as regras da
-     revisão são substituídos, então regrave as regras depois.
+   - **incluir, renomear, tirar ou mudar campos** mantendo o layout e as regras: `se_patch_form` sobre o export
+     da revisão e `se_import_form(into_form=identificador)`. Em grupo de opções o SE grava o número da opção: só
+     troque textos ou inclua no fim. Formulário gerado pelo MCP também pode ser refeito com `se_build_form` (mesmos
+     identificadores de coluna) + import na revisão, regravando as regras depois.
 3. `se_release_form` libera (com `name`, renomeia: o import na revisão não muda o nome). Os processos que usam
    o formulário passam a abrir a revisão nova sem mexer neles.
 

@@ -6,7 +6,7 @@ from pathlib import Path
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from . import api, designer, docs, form_builder, preview, process_builder, revision, security, workflow
+from . import api, designer, docs, form_builder, form_patch, preview, process_builder, revision, security, workflow
 from . import rules as formrules
 from .api import SEError
 from .browser import Session
@@ -76,7 +76,7 @@ async def se_export_process(identifier: str, save_to: str) -> str:
 @tool
 def se_build_process(template_procx: str, form_seform: str, identifier: str, name: str,
                      steps: list[dict | str], save_to: str, description: str | None = None,
-                     security: dict | None = None) -> str:
+                     security: dict | None = None, process_mail: dict | None = None) -> str:
     """Gera (sem importar) um processo no padrão visual dos processos do SE: raias verticais (uma por executor),
     etapas descendo nas raias, fluxos ortogonais, e "Cancelar"/retornos por pares de links (enviar/receber) com uma
     raia "Cancelamento" — sem linhas atravessando o diagrama (um fluxo que atravessaria uma etapa vira par de
@@ -89,7 +89,14 @@ def se_build_process(template_procx: str, form_seform: str, identifier: str, nam
      {"name": "Cancelar", "to": "@cancelado", "skip_required": true}]}.
     "skip_required": true faz o botão não cobrar os campos obrigatórios (padrão para Devolver e Cancelar).
     Por etapa, opcionais: "deadline": {"hours": n} | {"days": n} (prazo; dia = 8 h úteis; sem prazo = 0),
-    "description": "instruções para quem executa", "notify": true (aviso por e-mail ao executor; padrão desligado).
+    "description": "instruções para quem executa".
+    Avisos por e-mail (mandam e-mail de verdade: teste só com o iniciador): "notify": true (o executor recebe quando
+    a etapa chega) ou {"start": true, "finish": bool, "due": {"hours": n} (n antes do vencimento), "late": true |
+    {"every": {"hours": n}, "times": k}} — "due"/"late" exigem "deadline"; mínimo 15 min; sempre para o executor.
+    Etapa de mensagem (e-mail no meio do fluxo, sem tarefa): {"name": "Avisar conclusão", "to": "@finalizado",
+    "message": {"to": ["iniciador" | {"team": "<equipe>"} | {"field": "<campo com a matrícula>"} | {"step": "<etapa>"}],
+    "subject": "Card {numcard} concluído", "body": "texto\n{link}"}}; {campo} = valor do campo, {link} = link da
+    instância; aponte botões/ramos para ela pelo nome; "to" padrão = próximo item da lista (prefira explícito).
     Decisão automática (gateway), que segue pelo valor dos campos do formulário:
     {"name": "Prioridade alta?", "decision": [{"name": "Sim", "when": {"field": "prioridade", "equals": "Alta"},
      "to": "Atendimento urgente"}, {"name": "Não", "to": "Atendimento normal"}]} (o último ramo, sem "when",
@@ -110,10 +117,13 @@ def se_build_process(template_procx: str, form_seform: str, identifier: str, nam
     processo, e quem define a consulta das instâncias ("process": a lista do processo, como nos reais).
     Quem pode INICIAR e quem VÊ não vão no arquivo do SE: herde do tipo de processo ou configure depois do import
     com se_set_process_security. Pergunte ao usuário antes de gerar.
+    process_mail: {"start": bool, "finish": bool, "cancel": bool} — e-mails do SE ao iniciar (responsável), encerrar
+    (iniciador) e cancelar (iniciador, gestor do workflow e executores).
     """
     norm = [{"name": st} if isinstance(st, str) else st for st in steps]
     doc = process_builder.build_process(procx.loads(_read(template_procx)), identifier, name, norm,
-                                        seform.loads(_read(form_seform)), description=description, security=security)
+                                        seform.loads(_read(form_seform)), description=description, security=security,
+                                        process_mail=process_mail)
     Path(save_to).expanduser().write_bytes(procx.dumps(doc))
     return f"Processo {identifier} gerado em {save_to} com {len(steps)} etapa(s). Importe com se_import_process."
 
@@ -170,7 +180,7 @@ async def se_execute_step(record_key: str, step: str | None = None, action: str 
 
 @tool
 def se_build_form(template_seform: str, idform: str, name: str, table: str, sections: list[dict], save_to: str,
-                  header_fields: list[dict] | None = None, width: int = 900) -> str:
+                  header_fields: list[dict] | None = None, width: int = 900, theme: dict | None = None) -> str:
     """Gera (sem importar) um formulário no padrão visual dos formulários grandes do SE.
 
     Layout: cabeçalho com o logo do modelo, título centralizado e quadro de dados à direita (header_fields);
@@ -189,21 +199,24 @@ def se_build_form(template_seform: str, idform: str, name: str, table: str, sect
     As linhas fecham as 12 colunas: texto, texto longo, opções, nota e grupo crescem; número, data e caixa de
     seleção não. Cabeçalho: até 2 campos empilhados, mais que isso em pares; o campo de id "status" vira selo.
     Ids reservados: secCabecalho, secDadosCabecalho, lblTitulo, secAuxiliar, cssTema.
+    theme: {"brand": "#hex", "accent": "#hex"} — cores da marca (do logo; pergunte ao usuário); a regra
+    {"theme": true} usa essas cores. Siga a skill de design (recurso sesuite://design-visual).
     Blocos exclusivos (ex.: um por categoria): deixe lado a lado e habilite/desabilite por regra; não
     sobreponha, porque o SE decide quem pertence a cada seção pela posição.
     A área auxiliar sempre tem o botão "cssTema", usado pela regra {"theme": true} (veja se_form_rules).
     Confira o resultado com se_preview_form antes de importar. Lista ligada a outra tabela não é gerada.
     """
-    doc = form_builder.build_form(seform.loads(_read(template_seform)), idform, name, table, sections, header_fields, width)
+    doc = form_builder.build_form(seform.loads(_read(template_seform)), idform, name, table, sections, header_fields,
+                                  width, theme)
     Path(save_to).expanduser().write_bytes(seform.dumps(doc))
     return f"Formulário {idform} gerado em {save_to}. Confira com se_preview_form e importe com se_import_form."
 
 
 @tool
-def se_preview_form(path: str, save_to: str) -> str:
+def se_preview_form(path: str, save_to: str, theme: dict | None = None) -> str:
     """Gera uma página HTML com o desenho do formulário (.seform), na posição e tamanho de cada item, sem acessar
     o SE. Use para revisar o layout de um formulário gerado ou exportado antes de importar ou atualizar."""
-    Path(save_to).expanduser().write_text(preview.form_html(seform.loads(_read(path))), encoding="utf-8")
+    Path(save_to).expanduser().write_text(preview.form_html(seform.loads(_read(path)), theme=theme), encoding="utf-8")
     return f"Prévia salva em {save_to}."
 
 
@@ -222,7 +235,7 @@ async def se_update_form_layout(form_seform: str, new_layout_seform: str) -> dic
     form_seform: o export do formulário existente (salvo por se_import_form). new_layout_seform: o mesmo formulário
     gerado de novo por se_build_form, com os mesmos identificadores de campos e seções. Posição, tamanho e fonte
     são gravados pelo designer do próprio SE; o formulário precisa estar em revisão (se_open_revision). Itens
-    novos não são criados: para incluir ou tirar campos use se_import_form(into_form=...).
+    novos não são criados: para incluir, renomear ou tirar campos use se_patch_form.
     """
     refs = seform.form_refs(seform.loads(_read(form_seform)))
     r = await designer.update_layout(session(), refs["revisionformoid"], seform.loads(_read(new_layout_seform)))
@@ -240,8 +253,9 @@ async def se_import_form(path: str, save_imported_to: str, into_form: str | None
     desse formulário (abra antes com se_open_revision) pelos do arquivo — é assim que se incluem, tiram ou mudam
     campos de um formulário existente. A tabela continua a mesma: colunas de mesmo identificador são
     reaproveitadas (os dados ficam) e as novas são criadas. As regras da revisão são substituídas pelas do arquivo:
-    gere de novo com se_build_form (mesmos identificadores) e regrave as regras com se_form_rules, ou edite o
-    export da própria revisão, que já traz as regras.
+    para mudar campos mantendo layout e regras use se_patch_form sobre o export da revisão (verificado: regras e
+    colunas antigas ficam); se gerar de novo com se_build_form, regrave as regras com se_form_rules. Colunas que já
+    existem não mudam (rótulo da coluna e dica ficam como estão).
     """
     s = session()
     into = None
@@ -254,6 +268,30 @@ async def se_import_form(path: str, save_imported_to: str, into_form: str | None
     data = await api.export_form(s, r["oidrevisionform"], r["oidentity"])
     Path(save_imported_to).expanduser().write_bytes(data)
     return {**r, "saved": save_imported_to}
+
+
+@tool
+def se_patch_form(form_seform: str, changes: list[dict], save_to: str) -> dict:
+    """Altera um formulário exportado sem gerar de novo: o layout (inclusive o feito à mão no SE) e as regras ficam.
+
+    form_seform: export da revisão em edição (se_open_revision com save_to, ou se_export_form). Não acessa o SE:
+    grava em save_to; confira com se_preview_form, aplique com se_import_form(save_to, ..., into_form="<id>") — o
+    import mantém as regras do arquivo e as colunas antigas — e libere com se_release_form.
+    changes, em ordem (campo = identificador da coluna, do item ou rótulo):
+      {"add": {"after": "area" | "section": "secCard", "field": {spec de campo do se_build_form, sem group}}}
+        linha nova logo abaixo da linha do campo (ou no fim da seção); desce o que está abaixo e as seções seguintes.
+        Identificador novo, até 16 caracteres.
+      {"rename": {"area": "Área solicitante"}}   rótulo na tela (seção: legenda; grupo de opções: legenda)
+      {"set": {"estimativa": {"required": true, "readonly": false, "help": "dica"}}}
+      {"remove": "motivobloqueio"}   coluna e dados ficam na tabela; regras do próprio item saem junto
+      {"options": {"tipo": ["Melhoria", "Bug", "Tarefa", "Suporte", "Dúvida"]}}   o SE grava o número da opção:
+        só troca textos e inclui no fim (tirar ou reordenar é recusado)
+    Limite do SE: o import numa revisão existente não muda colunas que já existem (rótulo da coluna e "help" de
+    campo antigo ficam como estão). Devolve os avisos (regras que citam o que mudou); recusa o que sobreporia itens.
+    """
+    doc, warnings = form_patch.patch_form(seform.loads(_read(form_seform)), changes)
+    Path(save_to).expanduser().write_bytes(seform.dumps(doc))
+    return {"saved": save_to, "warnings": warnings}
 
 
 @tool
@@ -368,7 +406,8 @@ async def se_form_rules(form_seform: str, rules: list[dict], dry_run: bool = Fal
     estiver vazio), "append": {"historico": [{"from": "agora"}, " - ", {"from": "etapa"}]} (nova linha num texto
     longo),
     "text": {"idDoRotulo": "texto"}, "alert": "mensagem", "run": ["idDoBotao"],
-    "theme": true (aplica o tema visual: legendas e botões azuis, no padrão dos formulários do SE; use no "carregar").
+    "theme": true | {"brand": "#hex", "accent": "#hex"} (aplica o tema visual com as cores da marca — gravadas pelo
+    se_build_form(theme=...) ou passadas aqui; sem cores, azul padrão; use no "carregar"; veja sesuite://design-visual).
     "salvar" roda antes de gravar (bom para preencher ou avisar), mas não impede a gravação: para exigir
     um campo use "require".
     Campos são achados pelo identificador da coluna, identificador do item ou rótulo (campo vence seção de
@@ -457,6 +496,14 @@ def recurso_regras() -> str:
               mime_type="text/markdown")
 def recurso_design() -> str:
     return (DOCS / "DESIGN.md").read_text(encoding="utf-8") if (DOCS / "DESIGN.md").exists() else "Veja docs/DESIGN.md no repositório."
+
+
+@mcp.resource("sesuite://design-visual", name="design-visual",
+              description="Skill de design visual dos formulários (tema da marca, o que evitar, checklist)",
+              mime_type="text/markdown")
+def recurso_design_visual() -> str:
+    text = (Path(__file__).parent / "skill_design" / "SKILL.md").read_text(encoding="utf-8")
+    return text.split("---", 2)[2].strip() if text.startswith("---") else text
 
 
 def main():

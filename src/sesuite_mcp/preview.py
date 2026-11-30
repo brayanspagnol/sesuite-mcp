@@ -5,8 +5,10 @@ da tela de execução: seções com título, rótulo acima do campo, caixas de t
 Itens fora da área visível (botões auxiliares, que os formulários reais escondem à direita) são omitidos.
 """
 import html
+from string import Template
 
 from .formats import seform
+from .rules import label_tokens, theme_tokens
 
 LIMIT_X = 1400  # além disso ficam os itens auxiliares escondidos
 
@@ -35,31 +37,38 @@ body{margin:0;background:#e9edf1;font:12px "Open Sans","Noto Sans",Arial,sans-se
 .button{display:flex;align-items:center;justify-content:center;background:#e8e8e8;border:1px solid #999;border-radius:3px}
 .grid{border:1px solid #b7c0c8;background:repeating-linear-gradient(#fff 0 22px,#f3f5f7 22px 44px)}
 .other{border:1px dashed #b7c0c8;color:#888;display:flex;align-items:center;justify-content:center}
-.themed .panel>.frame{border-color:#d3dde7;border-radius:8px;box-shadow:0 1px 3px rgba(16,42,67,.08)}
-.themed .panel>.legend{color:#1f4e79;font-weight:bold;padding:0 6px}
-.themed .panel.sec>.legend{background:#1f4e79;color:#fff;font-size:11px;line-height:14px;padding:3px 12px;border-radius:4px;text-transform:uppercase;letter-spacing:.6px}
-.themed .panel.sec.lg>.frame{top:10px}
-.themed .panel.head>.frame{border-top:4px solid #1f4e79}
-.themed .panel.hbox>.frame{background:#f5f8fb;box-shadow:none}
-.themed .label,.themed .field>.cap,.themed .check,.themed .radio{color:#334e68}
-.themed .title{color:#102a43;font-weight:600}
-.themed .field>.box{border-color:#bccad6;border-radius:4px}
-.themed .ro>.box{background:#eef2f6;border-color:#d9e2ec}
-.themed .status>.box{background:#e3effb;border-color:#9fc3e7;border-radius:12px}
-.themed .button{background:#1f6fb2;border:1px solid #185a91;color:#fff;font-weight:bold;border-radius:4px;box-shadow:0 1px 2px rgba(16,42,67,.2)}
 """
+
+# o mesmo tema de rules.theme_css, traduzido para as classes desta prévia
+THEMED = Template("""
+.themed .panel>.frame{border:0;border-radius:0}
+.themed .panel>.legend{left:10px;right:10px;padding:0 0 3px;line-height:16px;border-bottom:1px solid $line;color:$ink_2;font-weight:600}
+.themed .panel.sec>.legend{color:$brand_dark;font-size:14px;line-height:18px;border-bottom-color:$tint_line}
+.themed .panel.head>.frame{border-bottom:2px solid $accent}
+.themed .panel.hbox>.frame{border:1px solid $line;border-radius:3px}
+.themed .label,.themed .field>.cap,.themed .check,.themed .radio{color:$ink_2}
+.themed .title{color:$ink;font-weight:600}
+.themed .field>.box{border-color:$field;border-radius:3px}
+.themed .ro>.box{background:$surface;border-color:$line}
+.themed .status>.box{background:$tint;border-color:$tint_line;border-radius:3px}
+.themed .on.radio:before{background:radial-gradient($brand 0 3px,#fff 4px)}.themed .on.check:before{background:$brand}
+.themed .button{background:$brand;border:1px solid $brand;color:#fff;font-weight:600;border-radius:3px}
+""")
 
 _FIELD = {seform.TEXT: "", seform.TEXTAREA: "ta", seform.DATE: "date", seform.SELECT: "list", "18": "list",
           "15": "", "24": "", "27": ""}
 _PANEL = {"secCabecalho": " head", "secDadosCabecalho": " hbox"}
 
 
-def form_html(doc: dict, title: str | None = None) -> str:
-    """Com o botão cssTema no formulário, desenha com o tema (THEME_CSS) que a regra {"theme": true} aplica."""
+def form_html(doc: dict, title: str | None = None, theme: dict | None = None) -> str:
+    """Com o botão cssTema no formulário, desenha com o tema que a regra {"theme": ...} aplica: as cores gravadas
+    no rótulo dele, trocadas pelas de theme (os mesmos tokens da regra)."""
     F = doc["form"]
     rev = next(iter(F["formData"].values()))
     attrs = {a["oidattrmodel"]: a for a in F["AttListData"].values()}
-    themed = any(it.get("idstruct") == "cssTema" for it in F["itemList"].values())
+    carrier = next((it for it in F["itemList"].values() if it.get("idstruct") == "cssTema"), None)
+    themed = carrier is not None
+    css = CSS + (THEMED.substitute(theme_tokens(**{**label_tokens(carrier.get("nmlabel")), **(theme or {})})) if themed else "")
     num = lambda it, k: float(it.get(k) or 0)
     items = [it for it in F["itemList"].values() if num(it, "vlposx") < LIMIT_X and it.get("fghidden") != "1"]
     width = max((num(i, "vlposx") + num(i, "vlwidth") for i in items), default=800) + 15
@@ -97,7 +106,7 @@ def form_html(doc: dict, title: str | None = None) -> str:
         else:
             out.append(f'<div class="it other" style="{style}">{label or "tipo " + t}</div>')
     name = html.escape(title or f"{rev.get('idform')} - {rev.get('nmform')}")
-    return (f"<!doctype html><html><head><meta charset='utf-8'><title>{name}</title><style>{CSS}</style></head>"
+    return (f"<!doctype html><html><head><meta charset='utf-8'><title>{name}</title><style>{css}</style></head>"
             f"<body><div class='canvas{' themed' if themed else ''}' style='width:{width:.0f}px;height:{height:.0f}px'>"
             f"{''.join(out)}</div></body></html>")
 
