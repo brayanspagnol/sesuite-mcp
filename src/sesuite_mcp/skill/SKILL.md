@@ -131,7 +131,9 @@ Confira com `se_preview_process` antes de importar.
   real: nos testes, só "iniciador"; nunca equipe. Conferir envio: histórico de e-mails do SE, pelo nº da instância.
 - Nomes de etapa curtos: aparecem nos links como "Receber <etapa>".
 - `"skip_required": true` em **Devolver** e **Cancelar** (não cobram campos obrigatórios).
-- Decisões automáticas (`decision`) pelo valor dos campos; o último ramo, sem `when`, é o padrão.
+- Decisões automáticas (`decision`) pelo valor dos campos; o último ramo, sem `when`, é o padrão. A condição é a
+  mesma linguagem das regras, menos `before`/`after`/`step` (não valem em decisão); opção inexistente e rótulo
+  ambíguo dão erro. Tabela "operador | regra | decisão" em `docs/REGRAS.md` (recurso `sesuite://regras`).
 - Executores: `"iniciador"`, `{"team": "<equipe>", "name": "..."}`, ou
   `{"field": "<campo com a matrícula>", "name": "Responsável", "fallback": {"team": "..."}}` (raia própria
   com o `name`) — a etapa vai para a pessoa cuja

@@ -258,6 +258,9 @@ Feito:
 - [x] Exemplo completo testado no SE: Kanban de demandas ([examples/kanban](examples/kanban))
 - [x] Alterar formulário existente sem refazer o layout (incluir, renomear, tirar campos; regras mantidas)
 - [x] Alterar processo existente por partes (etapa, botão, ramo, executor, prazo), mantendo o desenho
+- [x] Segurança por área, função e área/função; aviso quando a gravação tira o direito de exportar
+- [x] Busca de instâncias e limpeza de testes
+- [x] Gerador de processo reorganizado e linguagem de condição única para regras e decisões
 - [x] Notificações: etapas de mensagem por e-mail, aviso ao executor, alertas de vencimento e atraso, e-mails do
   processo
 - [x] Skill de design visual dos formulários, com o tema nas cores da marca
@@ -267,9 +270,10 @@ Feito:
 Próximos:
 
 - [ ] Listas e grades ligadas a outra tabela em formulários gerados (hoje: grupo de opções)
+- [ ] Escalonamento por prazo (troca de executor e aviso depois de N horas)
+- [ ] Subprocesso e atividade de sistema (integração REST, ex.: N8N)
 - [ ] Executor "gestor do iniciador" validado em execução
 - [ ] Formulários responsivos
-- [ ] Atividades de sistema e subprocessos
 
 ## Versões
 

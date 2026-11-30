@@ -19,6 +19,7 @@ from . import api
 from .api import SEError
 from .browser import Session
 from .formats import seform
+from .formulas import _find, _group, _items, _lit, form_expr, when
 from .workflow import _alerts, legacy_prefix
 
 EVENTS = {"carregar": 5, "alterar": 2, "clique": 4, "salvar": 6}
@@ -140,51 +141,6 @@ THEME_CSS = theme_css()
 CODES = json.loads((Path(__file__).parent / "data" / "formula_codes.json").read_text())
 
 
-def _items(doc: dict) -> tuple[str, list[dict]]:
-    F = doc["form"]
-    cols = {a["oidattrmodel"]: a["idname"] for a in F["AttListData"].values()}
-    names = {a["oidattrmodel"]: a.get("nmlabel") for a in F["AttListData"].values()}  # rótulo do grupo de opções
-    refs = F.get("referenceList") or {}
-    refs = {r["oid"]: r.get("idname") for r in (refs.values() if isinstance(refs, dict) else refs)}
-    return F["entityList"][F["oidentity"]]["idname"], [
-        {"oid": oid, "type": it["fgtype"], "label": it.get("nmlabel"), "id": it.get("idstruct"),
-         "column": cols.get(it.get("oidattributemodel") or ""), "value": it.get("nmvalue"),
-         "attr_label": names.get(it.get("oidattributemodel") or ""), "readonly": it.get("fgenabled") == "2",
-         # lista: relacionamento com a tabela-lista e a coluna exibida (lidos com VALORLISTA)
-         "ref": refs.get(it.get("oidreference") or ""), "refcol": cols.get(it.get("oidattmodeltoview") or "")}
-        for oid, it in F["itemList"].items()]
-
-
-def _find(items: list[dict], name: str) -> dict:
-    """Item pelo identificador da coluna, identificador do item ou rótulo (nessa ordem); no rótulo, campos
-    vencem legendas e seções. As opções de um grupo (rádio) compartilham a coluna e contam como um campo só."""
-    norm = lambda t: (t or "").strip().casefold()
-    for match in (lambda i: name in (i["column"], i["id"], i["ref"]), lambda i: name in (i["label"], i["attr_label"]),
-                  lambda i: norm(name) in (norm(i["label"]), norm(i["attr_label"]))):
-        found = [i for i in items if match(i)]
-        fields = [i for i in found if i["column"] or i["ref"]]
-        found = fields or found
-        if found and len({i["column"] or i["oid"] for i in found}) == 1:
-            return found[0]
-        if found:
-            raise ValueError(f"'{name}' é ambíguo ({len(found)} itens); use o identificador da coluna ou da seção")
-    raise ValueError(f"'{name}' não existe no formulário")
-
-
-def _group(items: list[dict], it: dict) -> list[dict]:
-    """Todas as opções do grupo de um item de rádio (ou só o próprio item)."""
-    if it["type"] != seform.RADIO or not it["column"]:
-        return [it]
-    return [i for i in items if i["type"] == seform.RADIO and i["column"] == it["column"]]
-
-
-def _lit(value) -> str:
-    s = "true" if value is True else "false" if value is False else str(value)
-    if "\n" in s or ("'" in s and '"' in s):
-        raise ValueError(f"valor não suportado numa regra (quebra de linha ou aspas simples e duplas): {s!r}")
-    return f'"{s}"' if "'" in s else f"'{s}'"
-
-
 def _acao(ops: dict, fill_cols=(), fill_vals=()) -> str:
     """ACAO(habilitar; desabilitar; obrigatório; opcional; exibir; ocultar; limpar; recarregar; preencher; valores)."""
     args = [f"'{','.join(dict.fromkeys(ops.get(op, [])))}'" for op in FIELD_OPS] + ["''", f"'{','.join(fill_cols)}'"]
@@ -218,10 +174,13 @@ class _Formula:
         col = self.column(name)
         return self.var(("campo", col), f"VALORCAMPO('{self.table}';'{col}')", "c")
 
+    def options(self, name: str) -> dict:
+        """Opções de um grupo de opções (rádio): rótulo -> valor que o SE grava; {} nos outros campos."""
+        return {i["label"]: i["value"] for i in _group(self.items, _find(self.items, name)) if i["type"] == seform.RADIO}
+
     def option(self, name: str, value):
         """Em grupo de opções o SE guarda o número da opção; aceita o texto da opção e converte."""
-        it = _find(self.items, name)
-        opts = {i["label"]: i["value"] for i in _group(self.items, it) if i["type"] == seform.RADIO}
+        opts = self.options(name)
         return opts.get(value, value) if opts else value
 
     def value(self, v) -> str:
@@ -248,46 +207,7 @@ class _Formula:
         return self.vars[("ctx", "agora")]
 
     def cond(self, c: dict) -> str:
-        if not isinstance(c, dict) or not c:
-            raise ValueError(f"condição inválida: {c!r}")
-        if "all" in c or "any" in c:
-            parts = [self.cond(x) for x in (c.get("all") or c.get("any"))]
-            return "(" + (" E " if "all" in c else " OU ").join(parts) + ")"
-        if "step" in c:
-            steps = c["step"] if isinstance(c["step"], list) else [c["step"]]
-            v = self.var(("ctx", "etapa"), SOURCES["etapa"], "p")
-            return "(" + " OU ".join(f"{v} = {_lit(s)}" for s in steps) + ")"
-        if "field" not in c:
-            raise ValueError(f"condição sem 'field', 'step', 'all' ou 'any': {c}")
-        v, f = self.read(c["field"]), c["field"]
-        lit = lambda x: _lit(self.option(f, x))
-        if "equals" in c:
-            return f"{v} = {lit(c['equals'])}"
-        if "not_equals" in c:
-            return f"{v} <> {lit(c['not_equals'])}"
-        if "in" in c:
-            return "(" + " OU ".join(f"{v} = {lit(x)}" for x in c["in"]) + ")"
-        if "not_in" in c:
-            return "(" + " E ".join(f"{v} <> {lit(x)}" for x in c["not_in"]) + ")"
-        if "empty" in c:
-            return f"({v} = NULO OU {v} = '')" if c["empty"] else f"({v} <> NULO E {v} <> '')"
-        if "checked" in c:
-            return f"{v} = 'true'" if c["checked"] else f"{v} <> 'true'"
-        if "before" in c or "after" in c:  # datas: ANTES/DEPOIS(a;b) devolvem VERDADEIRO ou FALSO
-            other = c["before"] if "before" in c else c["after"]
-            if other != "hoje" and not (isinstance(other, dict) and "field" in other):
-                raise ValueError(f"'before'/'after' comparam com \"hoje\" ou {{'field': campo de data}}: {c}")
-            fn = "ANTES" if "before" in c else "DEPOIS"
-            o = self.value({"from": "hoje"} if other == "hoje" else other)
-            return f"({v} <> '' E {self.var((fn, v, o), f'{fn}({v};{o})', 'p')} = VERDADEIRO)"
-        if "gt" in c or "lt" in c:  # números: o campo vem como texto
-            lim = c["gt"] if "gt" in c else c["lt"]
-            if isinstance(lim, bool) or not isinstance(lim, (int, float)):
-                raise ValueError(f"'gt'/'lt' comparam com um número: {c}")
-            n = self.var(("num", v), f"TEXTOPARANUMERO({v})", "p")
-            return f"({v} <> '' E {n} {'>' if 'gt' in c else '<'} {lim})"
-        raise ValueError(f"condição do campo '{c['field']}' sem operador "
-                         "(equals, not_equals, in, not_in, empty, checked, before, after, gt, lt)")
+        return form_expr(when(c, self.options), self)
 
     def actions(self, a: dict) -> list[str]:
         unknown = set(a) - {*FIELD_OPS, "fill", "fill_once", "append", "text", "alert", "run", "theme"}

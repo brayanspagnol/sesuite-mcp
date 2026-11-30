@@ -60,6 +60,10 @@ fórmula só, que substitui a anterior daquele evento.
 `step` compara com o identificador da atividade. Nos processos gerados por `se_build_process` o identificador
 é o próprio nome da etapa.
 
+Em grupo de opções, compare pelo texto da opção (ou pelo número gravado); opção que não existe é erro, com a lista
+das opções. `true`/`false` em `equals` comparam com `'true'`/`'false'`. `in`, `not_in`, `all`, `any` e `step` com
+lista precisam de pelo menos um item.
+
 ### Ações (`then` / `else`)
 
 | Ação | Alvo | Efeito |
@@ -232,6 +236,22 @@ Num formulário grande de chamado operacional (cerca de 230 regras) aparecem:
 
 ## Decisões automáticas no processo
 
-As decisões de `se_build_process` usam as mesmas condições (`equals`, `not_equals`, `in`, `not_in`, `empty`,
-`checked`, `all`, `any`) sobre os campos do formulário do processo. A fórmula vai dentro do `.procx` e o
-import do SE liga os campos ao formulário do ambiente.
+As decisões de `se_build_process` (e o `when` de `set_branch`/`add_branch` no `se_patch_process`) usam as
+condições das regras, com a mesma validação, sobre os campos do formulário do processo: o campo é achado do mesmo
+jeito (rótulo repetido é erro: use o identificador da coluna) e valem as regras de opção, `true`/`false` e listas
+acima. A fórmula vai dentro do `.procx` e o import do SE liga os campos ao formulário do ambiente.
+
+A decisão roda no motor do workflow, entre as etapas; o que ela grava em cada operador:
+
+| Operador | Regra de formulário | Decisão do processo |
+|---|---|---|
+| `equals` / `not_equals` | `v = 'x'` / `v <> 'x'` | o mesmo |
+| `in` / `not_in` | `v = 'a' OU v = 'b'` / `v <> 'a' E v <> 'b'` | o mesmo |
+| `empty` | `v = NULO OU v = ''` | `v = ''` (o JavaScript também trata `'null'`) |
+| `checked` | `v = 'true'` | `v = VERDADEIRO` (o JavaScript aceita `'1'` e `'true'`) |
+| `gt` / `lt` | `TEXTOPARANUMERO(v) > n` | número convertido no JavaScript (`1500.00` do banco ou `1.500,00` da tela) |
+| `before` / `after` | `ANTES` / `DEPOIS` | recusado: o motor não compara datas; marque um campo por regra e decida por ele |
+| `step` | `ATIVIDADE('Identificador')` | recusado: a decisão não fica em nenhuma etapa |
+| `all` / `any` | `E` / `OU` | o mesmo |
+
+Em `gt`/`lt`, campo vazio nunca passa.

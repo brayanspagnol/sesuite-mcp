@@ -4,6 +4,29 @@ Todas as mudanças relevantes do sesuite-mcp. O formato segue o [Keep a Changelo
 e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/). Antes da 1.0, uma versão menor
 (0.x.0) pode mudar parâmetros de ferramentas.
 
+## [0.4.0] - 2026-11-30
+
+### Adicionado
+
+- Segurança do processo por área (unidade organizacional), função e área/função, pelo identificador ou nome.
+- `exportable_by_me` e aviso quando a gravação de segurança tira do usuário o direito de exportar.
+
+### Alterado
+
+- Gerador de processo reorganizado (`process_spec`, `process_draw`, `formulas`): o gerador e o `se_patch_process`
+  passam a usar a mesma validação, geometria e linguagem de condição. Os processos gerados saem idênticos aos da
+  0.3.1 (conferido em 947 casos).
+- Linguagem de condição única para regras de formulário e decisões do processo: opção inexistente e rótulo
+  ambíguo viram erro, listas vazias são recusadas, `before`/`after`/`step` são recusados em decisão com explicação,
+  e `equals: true` grava `'true'`. Tabela "operador | regra | decisão" em `docs/REGRAS.md`.
+- O processo gerado não leva mais do modelo integrações (inclusive segredos de fontes REST), prazos, rotas de
+  aprovação, checklists, cargos e usuários que não são usados.
+
+### Corrigido
+
+- `se_export_process` dizia só "terminou em ERROR": agora confere antes, como a tela do SE, e devolve o motivo
+  (falta do controle "salvar_localmente" na lista de segurança).
+
 ## [0.3.1] - 2026-11-30
 
 ### Adicionado
@@ -121,6 +144,7 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 - Liberação de revisão, início de workflow, tarefas e execução de etapas.
 - Documentação em Markdown de processos e formulários; guia do agente (skill, prompt e recursos MCP).
 
+[0.4.0]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.2.0...v0.2.1

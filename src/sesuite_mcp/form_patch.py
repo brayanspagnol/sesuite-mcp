@@ -12,6 +12,7 @@ import secrets
 from collections import defaultdict
 
 from . import form_builder, layout, rules
+from .formulas import _find, _group, _items
 from .formats import seform
 
 EPS, TOL = 1.0, 8.0  # TOL: item que invade a borda de baixo do quadro em até 8 px ainda conta como abaixo dele
@@ -150,9 +151,9 @@ def _caption(items: dict, options: list, label: str):
 def _target(doc: dict, name: str) -> tuple[dict, list[str], dict | None]:
     """Item achado pelo nome (coluna, identificador ou rótulo), os itens dele (opções e legenda) e o atributo."""
     F = doc["form"]
-    info = rules._items(doc)[1]
-    it = rules._find(info, name)
-    oids = [g["oid"] for g in rules._group(info, it)]
+    info = _items(doc)[1]
+    it = _find(info, name)
+    oids = [g["oid"] for g in _group(info, it)]
     attr = F["AttListData"].get(F["itemList"][it["oid"]].get("oidattributemodel") or "")
     if it["type"] == seform.RADIO and len(oids) > 1 and attr:
         cap = _caption(F["itemList"], oids, attr.get("nmlabel"))
@@ -241,7 +242,7 @@ def _add(doc: dict, spec: dict, warn: list):
         after_tab = max((_tab(items[o]) for o in anchor if _tabbable(items[o])), default=0)
         z = max((items[o].get("nrzindex") or "0" for o in anchor if items[o]["fgtype"] != seform.PANEL), key=int, default=None)
     elif "section" in spec:
-        sec = rules._find(rules._items(doc)[1], spec["section"])
+        sec = _find(_items(doc)[1], spec["section"])
         if sec["type"] != seform.PANEL:
             raise ValueError(f"'{spec['section']}' não é uma seção (quadro)")
         container = sec["oid"]
