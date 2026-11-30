@@ -212,20 +212,33 @@ atualização do SE Suite pode mudar alguma delas; por isso cada resposta inespe
 
 ## Roadmap
 
+Feito:
+
 - [x] Formulários com layout automático, importados sem o assistente da tela
-- [x] Processos com vários botões, retornos e fins Finalizado/Cancelado
-- [x] Liberação de revisão, início de workflow e execução de etapas
-- [x] Documentação em Markdown
-- [x] Regras de formulário declarativas: seções, obrigatoriedade, preenchimento, comportamento por etapa, botões
-- [x] Decisões automáticas (gateway com condição em campo)
-- [x] Raias e executores por equipe
 - [x] Design no padrão dos formulários grandes, prévia em HTML e atualização do layout no lugar
-- [x] Executor definido no formulário (pela matrícula), com equipe ou iniciador como reserva
-- [x] Guia do agente (skill, prompt e recursos MCP)
+- [x] Regras de formulário declarativas: seções, obrigatoriedade, preenchimento, comportamento por etapa, botões
+- [x] Processos com vários botões, retornos e fins Finalizado/Cancelado
+- [x] Decisões automáticas (gateway com condição em campo)
+- [x] Raias e executores por equipe; executor definido no formulário (pela matrícula)
+- [x] Desenho do processo no padrão do SE: raias verticais, fluxos ortogonais, links para cancelar e devolver, prévia
+- [x] Liberação de revisão, início de workflow e execução de etapas
 - [x] Revisões: abrir, alterar campos, layout e regras de formulário existente, e liberar
+- [x] Documentação em Markdown e guia do agente (skill, prompt e recursos MCP)
+
+Em andamento (validado com um Kanban de demandas completo como caso de teste):
+
+- [ ] Padrão visual único para formulários: cabeçalho com status, campos só leitura, tema revisado
+- [ ] Processos completos: prazo e instruções por etapa, rótulos nos fluxos, raia do responsável
+- [ ] Regras por etapa em uma matriz (o que cada etapa edita, vê e exige), preencher uma vez, histórico
+  de movimentações e validações com alerta
+
+Próximos:
+
+- [ ] Notificações por etapa
+- [ ] Listas e grades ligadas a outra tabela em formulários gerados (hoje: grupo de opções)
+- [ ] Alterar formulário real sem refazer o layout (incluir, renomear e tirar campos no próprio export)
+- [ ] Alterar processo existente por partes (etapa, executor, botão, decisão)
 - [ ] Executor "gestor do iniciador" validado em execução
-- [ ] Prazos e notificações por etapa
-- [ ] Listas ligadas a outra tabela em formulários gerados (hoje: grupo de opções)
 - [ ] Formulários responsivos
 - [ ] Atividades de sistema e subprocessos
 
