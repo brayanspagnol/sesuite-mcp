@@ -101,7 +101,7 @@ async def se_login(timeout_seconds: int = 600) -> str:
 
 @tool(annotations=READ_ONLY)
 async def se_export_process(identifier: str, save_to: str) -> str:
-    """Exporta um processo (pelo identificador, ex.: FL COR-057) para um arquivo .procx."""
+    """Exporta um processo (pelo identificador, ex.: PROC-001) para um arquivo .procx."""
     info = await workflow.process_info(session(), identifier)
     name, data = await api.export_process(session(), info["cdactivity"])
     dest = Path(save_to).expanduser()

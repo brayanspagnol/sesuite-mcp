@@ -27,7 +27,7 @@ TO_TEAM, TO_STARTER, TO_STEP, TO_FIELD = "1", "30", "32", "41"
 CTRL_TEAM = "7"
 WF_MANAGER = ("fgctrlwfmanager", "cdteamwfmanager", "cdrolewfmanager", "cduserwfmanager", "cddeptwfmanager", "cdposwfmanager")
 OWNER = ("fgctrlmanager", "cdteammanager", "cdrolemanager", "cdusermanager", "cddeptmanager", "cdpositionmanager")
-# campos de atividade comum que o subprocesso deixa vazios (como no FL-COR-075)
+# campos de atividade comum que o subprocesso deixa vazios (como nos exports do SE)
 SUB_EMPTY = ("fgapplicationtype", "fgnotification", "fgsynchronizedact", "fgdynamicexecutor", "fgvalueattribexec", "fgloop",
              "fgcompensation", "fgshowonlyform", "fgcauseanalysis", "fgdynamicduration")
 # listas do modelo que o processo gerado não usa, pelo campo que as cita: apps externos, webservices (a fonte REST
