@@ -1,12 +1,13 @@
 """Lista de segurança do processo: quem inicia e vê as instâncias e quem acessa o processo.
 
 É a tela "Segurança do processo" do cadastro (PM022), que grava na hora, sem revisão. O SE guarda duas listas,
-cada linha com um tipo de acesso (equipe, usuário, todos, iniciador...) e um perfil de permissão; a mesma equipe
-pode ter várias linhas e vale a união dos perfis.
+cada linha com um tipo de acesso (equipe, área, função, usuário, todos, iniciador...) e um perfil de permissão; a
+mesma equipe pode ter várias linhas e vale a união dos perfis.
 - instância ("controls"): iniciar, visualizar, alterar, excluir, cancelar, suspender, reativar. Quem inicia o
   processo é quem tem "iniciar" aqui (verificado: sem ele o processo some da lista de processos iniciáveis);
 - processo ("process"): visualizar, alterar, excluir, incluir, conhecimento, revisar, imprimir, cancelar,
-  salvar_localmente (acesso ao cadastro do processo em si, não às instâncias).
+  salvar_localmente (acesso ao cadastro do processo em si, não às instâncias). Exportar o processo (.procx) exige
+  "salvar_localmente" (verificado na checagem de export da tela).
 Os controles pedidos viram o perfil com exatamente esses controles ou a união de perfis contidos neles.
 """
 import html
@@ -26,15 +27,28 @@ _CTRL = {"instance": {1: "iniciar", 2: "alterar", 3: "excluir", 6: "visualizar",
 _ALIAS = {"instance": {"incluir": "iniciar", "instanciar": "iniciar", "editar": "alterar"},
           "process": {"editar": "alterar", "salvar": "salvar_localmente"}}
 _LISTS = {"controls": "instance", "process": "process"}
-_WHO = {"team": 1, "user": 5, "all": 6, "starter": 30, "starter_leader": 31}  # tipos de acesso que dá para gravar
-_TYPES = {v: k for k, v in _WHO.items()}
+# tipos de acesso que dá para gravar; "area" (unidade organizacional) com "role" (função) é o tipo 3, área/função
+_WHO = {"team": 1, "area": 2, "role": 4, "user": 5, "all": 6, "starter": 30, "starter_leader": 31}
+_TYPES = {**{v: k for k, v in _WHO.items()}, 3: "area+role"}
+_WHAT = {1: "equipe", 2: "área", 3: "área/função", 4: "função", 5: "usuário"}
 _READONLY = {"type", "name", "profiles"}  # vêm de process_security; ignorados na gravação
 _ROW = re.compile(r'<tr class="[^"]*"[^>]*\bvalue="([^"]*)"[^>]*>(.*?)</tr>', re.S)
 _CELL = re.compile(r"<td[^>]*>(.*?)</td>", re.S)
+_NODE = re.compile(r"value=\\'(\d+)\\'[^>]*data-fgdepttype=\\'(\d+)\\'>\s*(.*?)\", \"")  # nó da árvore de áreas
 
 
 def _text(cell: str) -> str:
     return html.unescape(re.sub(r"<[^>]+>", " ", cell)).split("  ")[0].strip()
+
+
+def _name(cell: str) -> str:
+    """Nome exibido, com os espaços normalizados (a lista e as buscas nem sempre repetem espaços duplos)."""
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", cell)).split())
+
+
+def _match(query: str, label: str) -> bool:
+    """Busca exata, sem caixa: o identificador, o nome ou os dois ("ID - Nome")."""
+    return query.upper() in (label.upper(), *(p.strip().upper() for p in label.split(" - ", 1)))
 
 
 async def _screen(s: Session, cdproc: int, edit: bool = True) -> dict:
@@ -68,9 +82,9 @@ async def _list(s: Session, src: str) -> dict:
         kind = re.search(r'title="([^"]*)"', cells[1])
         tip = re.search(r"showTooltip\((\d+)", row)
         fgtype, cdprofile = (int(x) for x in value.split(";")[1:3])
-        name = _text(cells[2])
+        name = _name(cells[2])
         rows.append({"codes": value, "fgaccesstype": fgtype, "cdprofile": int(tip.group(1)) if tip else cdprofile,
-                     "ident": name.upper() if fgtype in (1, 5) else "",  # equipe/usuário: "ID - Nome", como na busca
+                     "ident": name.upper() if fgtype in _WHAT else "",  # "ID - Nome", como _resolve monta
                      "type": html.unescape(kind.group(1)) if kind else "", "name": name, "profile": _text(cells[3])})
     shown = re.search(r"numberRecordsDisplayed: parseInt\('(\d+)'\)", body)
     if shown and int(shown.group(1)) >= 100:  # shortcut: lê só a 1ª página (100 linhas); paginar se aparecer
@@ -105,11 +119,28 @@ async def process_security(s: Session, identifier: str) -> dict:
     scr = await _screen(s, info["cdactivity"], edit=False)
     entries, untouched = await _entries(s, scr)
     out = {"process": identifier, "cdproc": info["cdactivity"], "inherit_type": scr["inherit_type"],
-           "entries": entries, "untouched": untouched}
+           "entries": entries, "untouched": untouched, "exportable_by_me": await _exportable(s, info["cdactivity"])}
     if untouched:
-        out["warning"] = ("as linhas de 'untouched' (tipo de acesso que o MCP não grava, como área ou cargo, ou perfil "
-                          "com controles que ele não conhece) ficam fora de 'entries'; set_process_security não mexe nelas")
+        out["warning"] = ("as linhas de 'untouched' (tipo de acesso que o MCP não grava, como responsável ou área do "
+                          "responsável, ou perfil com controles que ele não conhece) ficam fora de 'entries'; "
+                          "set_process_security não mexe nelas")
     return out
+
+
+async def _exportable(s: Session, cdproc: int) -> bool:
+    """O usuário logado pode exportar o processo? A mesma checagem que a tela faz antes do export (405 = não)."""
+    r = await s.request("GET", f"{await legacy_prefix(s)}pmapping/rest/ExportProcessCheck.php?cdProcess={cdproc}")
+    return r["status"] == 200
+
+
+def _who(fgtype: int, name: str) -> dict:
+    """Chaves de 'quem' da entrada, pelo nome exibido na lista ("ID - Nome"; área/função: "<área> / <função>")."""
+    if fgtype == 3:
+        role = re.findall(r" / (\S+) - ", name)
+        return {"area": name.split(" - ")[0], "role": role[-1] if role else name}
+    if fgtype == 5:
+        return {"user": name.split(" - ", 1)[-1]}
+    return {_TYPES[fgtype]: name.split(" - ")[0] if fgtype in _WHAT else True}
 
 
 def _known(row: dict, profiles: dict, kind: str) -> bool:
@@ -127,10 +158,8 @@ async def _entries(s: Session, scr: dict) -> tuple[list[dict], list[dict]]:
             if not _known(r, profiles, kind):
                 untouched.append({"list": key, "type": r["type"], "name": r["name"], "profile": r["profile"]})
                 continue
-            who = _TYPES[r["fgaccesstype"]]
             e = entries.setdefault((r["fgaccesstype"], r["name"]), {
-                who: r["name"].split(" - ")[0] if who == "team" else r["name"].split(" - ", 1)[-1]
-                if who == "user" else True, "type": r["type"], "name": r["name"], "profiles": {}})
+                **_who(r["fgaccesstype"], r["name"]), "type": r["type"], "name": r["name"], "profiles": {}})
             e[key] = sorted(set(e.get(key, [])) | set(profiles[r["cdprofile"]]["controls"]))
             e["profiles"].setdefault(key, []).append(r["profile"])
     return list(entries.values()), untouched
@@ -149,15 +178,17 @@ def _parse(entries) -> list[dict]:
             raise ValueError(f"entrada {i}: chave desconhecida {sorted(extra)}; use uma de {sorted(_WHO)} e "
                              f"'controls' (instância) e/ou 'process' (processo)")
         who = [k for k in _WHO if k in e]
-        if len(who) != 1:
-            raise ValueError(f"entrada {i}: informe exatamente um de {sorted(_WHO)}")
-        k, v = who[0], e[who[0]]
-        if k in ("team", "user"):
-            if not isinstance(v, str) or not v.strip():
-                raise ValueError(f"entrada {i}: '{k}' precisa ser o identificador (equipe) ou nome (usuário)")
-        elif v is not True:  # "todos" só quando pedido explicitamente
-            raise ValueError(f"entrada {i}: '{k}' só aceita true")
-        item = {"fgaccesstype": _WHO[k], "who": v.strip() if isinstance(v, str) else "", "label": f"{k}={v}"}
+        if len(who) != 1 and who != ["area", "role"]:
+            raise ValueError(f"entrada {i}: informe exatamente um de {sorted(_WHO)} (ou 'area' com 'role', para "
+                             f"área/função)")
+        t = 3 if len(who) == 2 else _WHO[who[0]]
+        for k in who:
+            if t not in _WHAT and e[k] is not True:  # "todos" só quando pedido explicitamente
+                raise ValueError(f"entrada {i}: '{k}' só aceita true")
+            if t in _WHAT and not (isinstance(e[k], str) and e[k].strip()):
+                raise ValueError(f"entrada {i}: '{k}' precisa ser o identificador ou o nome (texto)")
+        item = {"fgaccesstype": t, "who": [e[k].strip() for k in who] if t in _WHAT else [],
+                "label": ", ".join(f"{k}={e[k]}" for k in who)}
         for key, kind in _LISTS.items():
             if key not in e:
                 continue
@@ -172,9 +203,9 @@ def _parse(entries) -> list[dict]:
             item[kind] = names
         if not any(kind in item for kind in _LISTS.values()):
             raise ValueError(f"entrada {i}: informe 'controls' (instância) e/ou 'process' (processo)")
-        if k in ("starter", "starter_leader") and "process" in item:
-            raise ValueError(f"entrada {i}: '{k}' só existe na lista de instância ('controls')")
-        key = (item["fgaccesstype"], item["who"].lower())
+        if t in (30, 31) and "process" in item:
+            raise ValueError(f"entrada {i}: '{who[0]}' só existe na lista de instância ('controls')")
+        key = (t, tuple(w.lower() for w in item["who"]))
         if key in seen:
             raise ValueError(f"entrada {i}: '{item['label']}' repetido; junte os controles numa entrada só")
         seen.add(key)
@@ -198,43 +229,58 @@ def _cover(profiles: dict, want: set, label: str) -> list[int]:
     return chosen
 
 
-async def _resolve(s: Session, lst: dict, item: dict) -> tuple[str, str]:
-    """Código e nome exibido do 'quem', pela mesma busca da tela (equipe pelo identificador, usuário pelo nome)."""
-    t = item["fgaccesstype"]
-    if t not in (1, 5):
-        return str(t), ""  # tipos sem "quem": a tela manda o próprio tipo no lugar do código
-    q = {"nmarea": "", "nmcargo": "", "nmuser": quote(item["who"]) if t == 5 else "",
-         "nmteam": quote(item["who"]) if t == 1 else ""}
+async def _resolve(s: Session, lst: dict, item: dict) -> tuple[str, str, str]:
+    """Código, nome exibido e "considerar subníveis" (1 sim, 2 não) do 'quem', pela mesma busca da tela; aceita o
+    identificador, o nome ou "ID - Nome" (o identificador desempata nomes repetidos)."""
+    t, who = item["fgaccesstype"], item["who"]
+    if not who:
+        return str(t), "", "2"  # tipos sem "quem": a tela manda o próprio tipo no lugar do código
     pre = await legacy_prefix(s)
-    r = await s.request("POST", f"{pre}{_GAC}profile_access_control_zoom_list.php?ZOOM={lst['zoom']}&action=1"
-                                f"&typeSearch={t}" + "".join(f"&{k}={v}" for k, v in q.items()) + "&codigo=&pesq=1",
-                        form={"codigo": "", "TypeSearch": str(t), "fgAccessType": str(t), "permission": "1"})
-    found = []
-    for value, row in _ROW.findall(r["body"]):
-        cells = [_text(c) for c in _CELL.findall(row)]
-        if len(cells) < (2 if t == 1 else 3):
-            continue
-        if t == 1 and cells[1].split(" - ")[0].upper() == item["who"].upper():
-            found.append((value, cells[1].upper()))
-        elif t == 5 and item["who"].upper() in (cells[1].upper(), cells[2].upper()):
-            found.append((value, f"{cells[1]} - {cells[2]}".upper()))
+    rows = []  # (código, nome exibido, partes comparadas com "who", subníveis)
+    if t == 2:  # a tela busca a unidade na árvore; unidade de negócio (fgdepttype 2) força "considerar subníveis"
+        r = await s.request("POST", f"{pre}{_GAC}gn_selection_treedeptview.php?&fgdepttype=1&action=1"
+                                    f"&nmdepartment={quote(who[0])}&cddepartment=&hassublevel=true", form={})
+        for code, kind, label in _NODE.findall(r["body"]):
+            rows.append((code, _name(label), [_name(label)], "2" if kind == "1" else "1"))
+    else:
+        q = {"nmarea": who[0] if t == 3 else "", "nmcargo": who[-1] if t in (3, 4) else "",
+             "nmuser": who[0] if t == 5 else "", "nmteam": who[0] if t == 1 else ""}
+        r = await s.request("POST", f"{pre}{_GAC}profile_access_control_zoom_list.php?ZOOM={lst['zoom']}&action=1"
+                                    f"&typeSearch={t}" + "".join(f"&{k}={quote(v)}" for k, v in q.items())
+                                    + "&codigo=&pesq=1",
+                            form={"codigo": "", "TypeSearch": str(t), "fgAccessType": str(t), "permission": "1"})
+        for value, row in _ROW.findall(r["body"]):
+            cells = [_name(c) for c in _CELL.findall(row)][1:]
+            if len(cells) < (2 if t in (3, 5) else 1):
+                continue
+            if t == 3:  # área/função: valor "cddept;cdrole", exibido "<área> / <função>"
+                rows.append((value, f"{cells[0]} / {cells[1]}", cells[:2], "2"))
+            else:  # equipe e função: "ID - Nome"; usuário: colunas matrícula e nome
+                label = f"{cells[0]} - {cells[1]}" if t == 5 else cells[0]
+                rows.append((value, label, [label], "2"))
+    found = [x for x in rows if all(_match(w, p) for w, p in zip(who, x[2]))]
+    if len(found) > 1:
+        found = [x for x in found if all(w.upper() == p.split(" - ")[0].upper() for w, p in zip(who, x[2]))] or found
     if len(found) != 1:
-        what = "equipe" if t == 1 else "usuário"
-        raise SEError(f"{what} '{item['who']}': {'nenhum' if not found else 'mais de um'} resultado na busca do SE")
-    return found[0]
+        near = found or [x for x in rows if all(w.upper() in x[1].upper() for w in who)]
+        raise SEError(f"{_WHAT[t]} '{' / '.join(who)}': {'mais de um' if found else 'nenhum'} resultado exato na "
+                      f"busca do SE" + (f"; parecidos: {[x[1] for x in near[:10]]}" if near else ""))
+    code, label, _, sub = found[0]
+    return code, label.upper(), sub
 
 
-async def _add(s: Session, lst: dict, fgaccesstype: int, codigo: str, cdprofile: int, label: str) -> None:
+async def _add(s: Session, lst: dict, fgaccesstype: int, codigo: str, cdprofile: int, label: str,
+               fgsubdept: str = "2") -> None:
     """O mesmo que Incluir > tipo, quem e perfil > Salvar e sair, na lista."""
     pre = await legacy_prefix(s)
     # sic: a tela monta "cdsecurity=<n>typeSearch=<t>" sem "&"
     url = (f"{pre}{_GAC}profile_access_control_action.php?ZOOM={lst['zoom']}&oldCode=0&cdsecurity={lst['cdsecurity']}"
-           f"typeSearch={fgaccesstype}&type=3&fgsubdept=2&action=1&caption=Sele%C3%A7%C3%A3o+de+registro")
+           f"typeSearch={fgaccesstype}&type=3&fgsubdept={fgsubdept}&action=1&caption=Sele%C3%A7%C3%A3o+de+registro")
     r = await s.request("POST", url, form={
         "codigo": codigo.replace(";", "-"), "gridType": "", "TypeSearch": str(fgaccesstype), "params": "",
         "permission": "1", "fgAccessType": str(fgaccesstype), "cdprofilepermission": str(cdprofile),
         "idprofile": f"{cdprofile};{label}", "user": "", "area": "", "func": "", "team": "", "elms_filters": "",
-        "elms_allfilters": ""})
+        "elms_allfilters": "", **({"sublevels": fgsubdept} if fgaccesstype == 2 else {})})
     if r["status"] != 200:
         raise SEError(f"o SE recusou incluir na lista de segurança: HTTP {r['status']}")
 
@@ -253,13 +299,19 @@ async def set_process_security(s: Session, identifier: str, entries: list[dict],
     """Troca a lista de segurança do processo pelas entradas (vale na hora, para o processo e novas instâncias).
 
     entries: [{"team": "EQUIPE", "controls": ["iniciar", "visualizar"], "process": ["visualizar"]},
-              {"starter": true, "controls": ["visualizar"]}]. Quem: team (identificador), user (nome), all (todos,
-    só com true explícito), starter (iniciador), starter_leader (líder do iniciador). Cada lista só é trocada se
-    alguma entrada a mencionar: sem nenhum "process", a lista do processo fica como está (idem "controls").
+              {"area": "<área>", "role": "<função>", "controls": ["visualizar"]},
+              {"starter": true, "controls": ["visualizar"]}]. Quem: team (equipe), area (unidade organizacional),
+    role (função), area + role juntos (área/função: só pares cadastrados), user (usuário), todos pelo identificador,
+    pelo nome ou "ID - Nome", com resultado exato e único; all (todos, só com true explícito), starter (iniciador),
+    starter_leader (líder do iniciador). Área entra sem subníveis, como a tela (unidade de negócio: com subníveis);
+    linha de área já existente fica como está, com ou sem subníveis. Cada lista só é trocada se alguma entrada a
+    mencionar: sem nenhum "process", a lista do processo fica como está (idem "controls"); trocada, ela perde as
+    linhas de equipe, área, função, usuário e todos que não vierem nas entradas.
     Se o processo herda a segurança do tipo, a herança é desligada antes (a lista passa a ser do processo).
     Linhas que process_security deixa em "untouched" ficam como estão. Trocar a lista "process" sem nenhuma entrada
     com "alterar" tiraria de todos (inclusive do administrador) o acesso de alterar o processo e a segurança: só com
-    allow_lockout=True.
+    allow_lockout=True. Exportar o processo exige "salvar_localmente" em "process" (o menor perfil com ele traz
+    visualizar e imprimir); se a gravação tirar o export de quem está logado, o retorno traz um aviso.
     """
     items = _parse(entries)
     if not allow_lockout and any("process" in it for it in items) and \
@@ -276,10 +328,11 @@ async def set_process_security(s: Session, identifier: str, entries: list[dict],
         profiles = await _profiles(s, kind, lst["zoom"])
         want = {}
         for it in (it for it in items if kind in it):
-            code, ident = await _resolve(s, lst, it)
+            code, ident, sub = await _resolve(s, lst, it)
             for cdp in _cover(profiles, it[kind], it["label"]):
-                want[(it["fgaccesstype"], ident, cdp)] = code
+                want[(it["fgaccesstype"], ident, cdp)] = code, sub
         plans[kind] = profiles, want
+    could_export = "process" in plans and await _exportable(s, cd)
     inherited = scr["inherit_type"]
     if inherited:
         pre = await legacy_prefix(s)
@@ -292,9 +345,9 @@ async def set_process_security(s: Session, identifier: str, entries: list[dict],
     for kind, (profiles, want) in plans.items():
         lst = scr["lists"][kind]
         have = [((r["fgaccesstype"], r["ident"], r["cdprofile"]), r) for r in lst["rows"] if _known(r, profiles, kind)]
-        for key, code in want.items():  # inclui antes de excluir: a lista nunca fica vazia no meio
+        for key, (code, sub) in want.items():  # inclui antes de excluir: a lista nunca fica vazia no meio
             if key not in {k for k, _ in have}:
-                await _add(s, lst, key[0], code, key[2], profiles[key[2]]["label"])
+                await _add(s, lst, key[0], code, key[2], profiles[key[2]]["label"], sub)
         for key, row in have:
             if key not in want:
                 await _delete(s, lst, row)
@@ -305,8 +358,13 @@ async def set_process_security(s: Session, identifier: str, entries: list[dict],
                           f"faltam {sorted(set(want) - now)}, sobram {sorted(now - set(want))}")
     cards = await _machete(s, "workflow/workflow-initializer/process/cards/search",
                            {"filters": [], "columns": ["code", "idText"], "offset": 0, "pageSize": 5000})
-    return {**await process_security(s, identifier), "inherit_type_removed": inherited,
-            "startable_by_me": any(c.get("code") == cd for c in cards.get("results", []))}
+    out = {**await process_security(s, identifier), "inherit_type_removed": inherited,
+           "startable_by_me": any(c.get("code") == cd for c in cards.get("results", []))}
+    if could_export and not out["exportable_by_me"]:
+        out["warning"] = "; ".join(filter(None, [out.get("warning"), (
+            "a nova lista do processo tirou de você a exportação do processo (.procx): inclua 'salvar_localmente' "
+            "(com 'visualizar' e 'imprimir') em 'process' na sua equipe para voltar a exportar")]))
+    return out
 
 
 async def modeling_menus(s: Session) -> dict:

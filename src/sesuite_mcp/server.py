@@ -440,7 +440,8 @@ async def se_delete(kind: str, identifier: str, justification: str = "Excluído 
 async def se_process_security(identifier: str) -> dict[str, Any]:
     """Lista de segurança do processo: quem inicia e vê as instâncias ("controls") e quem acessa o processo
     ("process"), com tipo de acesso e perfis. "entries" serve de entrada para se_set_process_security; linhas que
-    ela não sabe regravar (área, cargo, perfil com controles desconhecidos) vêm em "untouched" e não são mexidas."""
+    ela não sabe regravar (responsável e área/função/líder do responsável, perfil com controles desconhecidos) vêm em
+    "untouched" e não são mexidas. exportable_by_me: o usuário logado consegue exportar o .procx."""
     return await security.process_security(session(), identifier)
 
 
@@ -450,17 +451,19 @@ async def se_set_process_security(identifier: str, entries: list[dict], allow_lo
 
     entries: [{"team": "<equipe>", "controls": ["iniciar", "visualizar"], "process": ["visualizar"]},
               {"starter": true, "controls": ["visualizar"]}].
-    Quem: "team" (identificador da equipe), "user" (nome completo), "all": true (todos; só com pedido explícito
-    do usuário), "starter": true (iniciador), "starter_leader": true (líder do iniciador).
+    Quem: "team" (equipe), "area" (unidade organizacional), "role" (função), "area" + "role" juntos (área/função:
+    só pares cadastrados), "user" (usuário). Todos aceitam identificador, nome ou "ID - Nome", com resultado exato e
+    único; ambíguo ou inexistente dá erro com os parecidos. Também: "all": true (todos, só com pedido explícito),
+    "starter": true (iniciador), "starter_leader": true (líder do iniciador). A área entra sem subníveis, como na tela.
     "controls" (instâncias): iniciar, visualizar, alterar, excluir, cancelar, suspender, reativar. Quem tem
     "iniciar" pode abrir a solicitação. "process" (o processo em si): visualizar, alterar, excluir, incluir,
-    conhecimento, revisar, imprimir, cancelar, salvar_localmente.
-    Cada lista só muda se alguma entrada a citar; a herança do tipo de processo é desligada se estiver ligada.
-    Mantenha na lista a equipe de quem administra o processo com "alterar" em "process", senão ninguém mais
-    altera a segurança: trocar "process" sem nenhum "alterar" é recusado, a não ser com allow_lockout=true
-    (só com pedido explícito do usuário). As linhas "untouched" de se_process_security ficam como estão.
-    O retorno diz se o usuário logado ainda consegue iniciar (startable_by_me).
-    Confirme com o usuário antes de usar em processo que não seja de teste."""
+    conhecimento, revisar, imprimir, cancelar, salvar_localmente. Exportar o processo exige "salvar_localmente"
+    (vem junto com visualizar e imprimir).
+    Cada lista só muda se alguma entrada a citar, e uma lista trocada perde as linhas que não vierem nas entradas:
+    para acrescentar, parta de se_process_security. A herança do tipo de processo é desligada se estiver ligada.
+    Recusa deixar a lista do processo sem ninguém com "alterar" (allow_lockout=true para forçar, só com pedido
+    explícito). O retorno traz startable_by_me, exportable_by_me e avisos quando a gravação tira do usuário logado o
+    direito de iniciar ou de exportar. Confirme com o usuário antes de usar em processo que não seja de teste."""
     return await security.set_process_security(session(), identifier, entries, allow_lockout)
 
 

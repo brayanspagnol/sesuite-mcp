@@ -41,7 +41,11 @@ solicitante acompanhar a dele. Nunca use `"all": true` sem pedido explícito. Co
 e diga ao usuário quem ficou podendo iniciar; `startable_by_me: false` = o usuário logado não inicia mais.
 Antes de importar, `se_modeling_access` diz se o usuário tem acesso às telas de modelagem. A gravação recusa uma
 lista "process" sem ninguém com "alterar" (o administrador perderia o acesso; só com `allow_lockout=true` e pedido
-explícito); linhas que o MCP não regrava (área, cargo) aparecem em `untouched` e ficam como estão. As
+explícito). Área (`area`), função (`role`) e área/função (`area`+`role`) também entram nas entradas, pelo
+identificador ou nome; ao trocar uma lista, o que não vier nas entradas sai, então leia antes com
+`se_process_security` (`untouched` só traz tipos do responsável). Inclua `salvar_localmente` (vem com visualizar e
+imprimir) em `process` na equipe que administra, senão ninguém exporta o processo; `exportable_by_me: false` = o
+usuário logado não exporta mais. As
 listas de notificação das etapas não são segurança: quem executa é o executor da etapa.
 
 ## 2. Desenhar o formulário (`se_build_form`)
