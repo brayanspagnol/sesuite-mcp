@@ -6,6 +6,7 @@
 
 **Servidor MCP para criar formulários, processos e workflows no SoftExpert SE Suite a partir de um agente de IA.**
 
+[![Release](https://img.shields.io/github/v/release/brayanspagnol/sesuite-mcp?label=release)](https://github.com/brayanspagnol/sesuite-mcp/releases)
 [![Licença: MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-2ea44f.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776ab.svg?logo=python&logoColor=white)](https://www.python.org/)
 [![MCP](https://img.shields.io/badge/MCP-servidor-4338ca.svg)](https://modelcontextprotocol.io)
@@ -256,6 +257,14 @@ Próximos:
 - [ ] Executor "gestor do iniciador" validado em execução
 - [ ] Formulários responsivos
 - [ ] Atividades de sistema e subprocessos
+
+## Versões
+
+As mudanças de cada versão estão no [CHANGELOG](CHANGELOG.md) e nas
+[releases](https://github.com/brayanspagnol/sesuite-mcp/releases). Para lançar uma versão: atualize `version` no
+`pyproject.toml` e a seção correspondente do `CHANGELOG.md`, faça o commit e envie a tag `vX.Y.Z`
+(`git tag vX.Y.Z && git push origin vX.Y.Z`); o workflow `release` confere a versão, gera o pacote e publica a
+release com as notas do changelog.
 
 ## Contribuindo
 

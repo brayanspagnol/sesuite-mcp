@@ -1,0 +1,29 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Confere a versão do pyproject com a tag
+        run: |
+          v=$(grep -m1 '^version' pyproject.toml | cut -d'"' -f2)
+          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME diferente da versão $v do pyproject"; exit 1; }
+      - name: Gera o pacote
+        run: uv build
+      - name: Notas da versão (seção do CHANGELOG)
+        run: |
+          awk -v v="${GITHUB_REF_NAME#v}" '/^## \[/{p = index($0, "[" v "]") > 0; next} /^\[[0-9]/{p = 0} p' CHANGELOG.md > notas.md
+          [ -s notas.md ] || { echo "CHANGELOG.md sem a seção [${GITHUB_REF_NAME#v}]"; exit 1; }
+      - name: Publica a release
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes-file notas.md
+        env:
+          GH_TOKEN: ${{ github.token }}
