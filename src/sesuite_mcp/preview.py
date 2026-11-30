@@ -7,7 +7,7 @@ Itens fora da área visível (botões auxiliares, que os formulários reais esco
 import html
 from string import Template
 
-from .formats import seform
+from .formats import procx, seform
 from .rules import label_tokens, theme_tokens
 
 LIMIT_X = 1400  # além disso ficam os itens auxiliares escondidos
@@ -118,7 +118,7 @@ _PROC_STYLE = {"1": "act", "5": "start", "34": "end", "8": "gw", "9": "gw", "23"
 def process_html(doc: dict, scale: float = 1.0) -> str:
     """Desenho do processo (.procx) em SVG: raias, etapas, decisões, eventos e fluxos nas posições gravadas."""
     out = []
-    for P in doc["data"]["PROCESS"][:1]:
+    for P in [procx.main_process(doc)]:  # num pacote com subprocesso, o pai (não o filho)
         nodes = {**P["itemList"], **P["eventList"], **P["elmStructList"]}
         xy = lambda s: tuple(float(v) for v in s.split(","))
         boxes = {}

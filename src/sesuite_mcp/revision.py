@@ -212,7 +212,7 @@ async def delete_process(s: Session, identifier: str) -> dict:
     """Exclui o processo (todas as revisões). O SE recusa se o processo ainda tem instâncias."""
     info = await process_info(s, identifier)
     _, data = await api.export_process(s, info["cdactivity"])
-    gen = procx.processes(procx.loads(data))[0]["processData"]["pmactivity"].get("cdgenactivity")
+    gen = procx.main_process(procx.loads(data))["processData"]["pmactivity"].get("cdgenactivity")
     r = await s.request("GET", f"{await legacy_prefix(s)}generic/gn_activity/1.0/genactivity_action.php?action=3"
                                f"&cdactivity={info['cdactivity']}&cdgenactivity={gen}&fgtype=1"
                                f"&cdrevision={info['cdrevision']}&classname=activity&cdprod=15")

@@ -114,7 +114,8 @@ async def se_export_process(identifier: str, save_to: str) -> str:
 @tool(annotations=READ_ONLY)
 def se_build_process(template_procx: str, form_seform: str, identifier: str, name: str,
                      steps: list[dict | str], save_to: str, description: str | None = None,
-                     security: dict | None = None, process_mail: dict | None = None) -> str:
+                     security: dict | None = None, process_mail: dict | None = None,
+                     children_procx: dict[str, str] | None = None) -> str:
     """Gera (sem importar) um processo no padrão visual dos processos do SE: raias verticais (uma por executor),
     etapas descendo nas raias, fluxos ortogonais, e "Cancelar"/retornos por pares de links (enviar/receber) com uma
     raia "Cancelamento" — sem linhas atravessando o diagrama (um fluxo que atravessaria uma etapa vira par de
@@ -146,6 +147,10 @@ def se_build_process(template_procx: str, form_seform: str, identifier: str, nam
     é o caminho padrão; condições como em se_form_rules: equals, not_equals, in, not_in, empty, checked, gt, lt
     (números), all, any — before/after/step não valem em decisão; em grupo de opções compare pelo texto da opção:
     opção inexistente ou rótulo ambíguo é erro; tabela completa em sesuite://regras).
+    Subprocesso (etapa que inicia outro processo já existente no SE): {"name": "Rodar filho", "subprocess":
+    "<identificador do processo filho>", "wait": true (o pai espera o filho terminar; false segue logo),
+    "share_form": true (o filho usa os dados do formulário do pai), "copy_starter": true (o iniciador do filho é o
+    do pai), "to": "<próxima>"} — sem actions nem executor; exige o export do filho em children_procx.
     Destinos: nome de outra etapa ou decisão, "@finalizado" ou "@cancelado". Executor padrão: o iniciador.
     Executor definido no formulário: {"field": "<campo com a matrícula>", "name": "Responsável",
     "fallback": {"team": "<equipe>"}} — a etapa vai para quem tem aquela matrícula (campo vazio: para o fallback)
@@ -163,11 +168,14 @@ def se_build_process(template_procx: str, form_seform: str, identifier: str, nam
     com se_set_process_security. Pergunte ao usuário antes de gerar.
     process_mail: {"start": bool, "finish": bool, "cancel": bool} — e-mails do SE ao iniciar (responsável), encerrar
     (iniciador) e cancelar (iniciador, gestor do workflow e executores).
+    children_procx: {"<identificador do filho>": "<arquivo do se_export_process do filho>"} — um por subprocesso.
+    O SE só cria a etapa de subprocesso com o filho completo dentro do arquivo: o gerador o embute.
     """
     norm = [{"name": st} if isinstance(st, str) else st for st in steps]
     doc = process_builder.build_process(procx.loads(_read(template_procx)), identifier, name, norm,
                                         seform.loads(_read(form_seform)), description=description, security=security,
-                                        process_mail=process_mail)
+                                        process_mail=process_mail,
+                                        children={k: procx.loads(_read(v)) for k, v in (children_procx or {}).items()})
     Path(save_to).expanduser().write_bytes(procx.dumps(doc))
     return f"Processo {identifier} gerado em {save_to} com {len(steps)} etapa(s). Importe com se_import_process."
 
@@ -198,6 +206,8 @@ def se_patch_process(process_procx: str, changes: list[dict], save_to: str,
     form_seform: o formulário do processo (se_export_form); obrigatório para "when", executor por campo e skip_required.
     Ligação nova: fluxo direto quando passa limpo; retorno, cancelamento ou caminho bloqueado vão por par de links.
     Recusa, sem gerar nada, o que não for seguro (sobreposição no desenho, referência ao que saiu, nome ambíguo).
+    Processo com subprocesso: o export traz o filho completo antes do pai; o patch altera só o pai e mantém o filho.
+    A própria etapa de subprocesso não é alterada (renomear, tirar, botões): gere o processo de novo.
     Devolve o arquivo salvo e os avisos."""
     doc, warns = process_patch.patch_process(procx.loads(_read(process_procx)), changes,
                                              seform.loads(_read(form_seform)) if form_seform else None)
@@ -206,12 +216,14 @@ def se_patch_process(process_procx: str, changes: list[dict], save_to: str,
 
 
 @tool(annotations=DESTRUCTIVE)
-async def se_import_process(path: str) -> str:
-    """Importa um .procx no SE Suite. O processo entra em revisão; libere com se_release_process."""
+async def se_import_process(path: str) -> dict[str, Any]:
+    """Importa um .procx no SE Suite. O processo entra em revisão; libere com se_release_process.
+    Com subprocesso, o import abre uma revisão nova em cada processo filho do arquivo, e ela é liberada aqui:
+    "children" traz a revisão liberada de cada filho (ou o erro)."""
     data = _read(path)
     process_builder.validate(procx.loads(data))
     r = await api.import_process(session(), data, Path(path).name)
-    return f"Import {r['status']}."
+    return {k: r[k] for k in ("status", "children") if k in r}
 
 
 @tool(annotations=DESTRUCTIVE)

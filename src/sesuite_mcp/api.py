@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 from .browser import NotLoggedIn, Session
-from .formats import seform
+from .formats import procx, seform
 
 READ = "/softexpert/rest-read"
 IN_PROGRESS = {"CREATING", "IMPORTING", "EXPORTING"}
@@ -73,8 +73,24 @@ async def import_package(s: Session, kind: str, data: bytes, name: str, options:
 
 
 async def import_process(s: Session, data: bytes, name: str = "processo.procx") -> dict:
+    """Importa um .procx; o processo principal fica com a revisão em andamento (libere com release_process). Os
+    processos filhos de subprocesso que vêm no pacote ganham uma revisão nova a cada import e são liberados aqui:
+    "children" diz a revisão liberada de cada um (ou o erro, se a liberação falhou)."""
+    from .workflow import release_process  # workflow importa este módulo
+    doc = procx.loads(data)
+    procx.check_children(doc)  # sem o export do filho o SE descartaria a etapa de subprocesso calado
+    main = procx.main_process(doc)
     # releaseRevision=True foi testado e não cria o processo; a revisão é liberada depois
-    return await import_package(s, "process", data, name, {"editForm": False, "editTable": False, "releaseRevision": False})
+    out = await import_package(s, "process", data, name, {"editForm": False, "editTable": False, "releaseRevision": False})
+    children = []
+    for P in procx.processes(doc):
+        if P is not main:
+            ident = P["processData"]["pmactivity"].get("idactivity")
+            try:
+                children.append(await release_process(s, ident))
+            except SEError as e:
+                children.append({"process": ident, "error": str(e)})
+    return {**out, "children": children} if children else out
 
 
 async def find_process(s: Session, identifier: str) -> dict | None:

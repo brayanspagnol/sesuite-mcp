@@ -125,6 +125,10 @@ Confira com `se_preview_process` antes de importar.
 - Etapas com botões (`actions`), destinos `@finalizado` / `@cancelado` e retornos.
 - Em toda etapa: `deadline` (`{"hours": n}` ou `{"days": n}`, dia = 8 h úteis) e `description` (instruções
   para quem executa).
+- Subprocesso: etapa `{"subprocess": "<identificador do filho>", "wait": true, "share_form": true}` sem botões;
+  exporte o filho antes (`se_export_process`) e passe em `children_procx`. O arquivo leva o filho completo (o SE
+  descarta a etapa sem ele) e o import libera a revisão que abre no filho. Export de um processo com subprocesso
+  traz o filho antes do pai; `se_patch_process` altera o pai e não mexe na etapa de subprocesso.
 - Escalonamento por prazo: `escalate: [{"after": "4h", "notify": [...], "reassign": ...}]` (destinos `iniciador`,
   `gestor do iniciador`, `gestor do executor`, `{"team"}`, `{"user": "<matrícula>"}`); conta da chegada na etapa,
   dia de 24 h, mínimo 15 min. A troca de executor funciona; o e-mail do aviso não foi confirmado no SE.

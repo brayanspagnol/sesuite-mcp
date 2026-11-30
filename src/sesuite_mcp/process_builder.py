@@ -12,7 +12,7 @@ import re
 import uuid
 
 from . import process_spec
-from .formats import seform
+from .formats import procx, seform
 from .formulas import Condition, optional_formula
 from .process_draw import (ABOVE, ACT, AH, AW, BELOW, CANCEL_W, CENTER, END, EV, LABEL_W, LANE_W, LINK_RECV, LINK_SEND,
                            MSG, ROW_H, START, STYLE, XOR, _box, _text_box, cost, label_at, link_spot, paths)
@@ -27,6 +27,9 @@ TO_TEAM, TO_STARTER, TO_STEP, TO_FIELD = "1", "30", "32", "41"
 CTRL_TEAM = "7"
 WF_MANAGER = ("fgctrlwfmanager", "cdteamwfmanager", "cdrolewfmanager", "cduserwfmanager", "cddeptwfmanager", "cdposwfmanager")
 OWNER = ("fgctrlmanager", "cdteammanager", "cdrolemanager", "cdusermanager", "cddeptmanager", "cdpositionmanager")
+# campos de atividade comum que o subprocesso deixa vazios (como no FL-COR-075)
+SUB_EMPTY = ("fgapplicationtype", "fgnotification", "fgsynchronizedact", "fgdynamicexecutor", "fgvalueattribexec", "fgloop",
+             "fgcompensation", "fgshowonlyform", "fgcauseanalysis", "fgdynamicduration")
 # listas do modelo que o processo gerado não usa, pelo campo que as cita: apps externos, webservices (a fonte REST
 # leva segredos), prazos com escalonamento, rotas de aprovação, checklists, cargos e usuários
 INHERITED = {"cdextapp": ("extAppList", "extAppParamsList", "_codeExtAppList"), "cdwsconfig": ("exportWebservice",),
@@ -54,7 +57,7 @@ def build_linear(template: dict, identifier: str, name: str, steps: list[str], f
 
 def build_process(template: dict, identifier: str, name: str, steps: list[dict], form_doc: dict,
                   description: str | None = None, security: dict | None = None,
-                  process_mail: dict | None = None) -> dict:
+                  process_mail: dict | None = None, children: dict | None = None) -> dict:
     """Processo com raias por executor e o formulário `form_doc` em todas as etapas.
 
     steps: [{"name": "Triagem", "executor": {"team": "TI*", "name": "Equipe TI"},
@@ -77,6 +80,11 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
     {"step": "<etapa>"}], "subject": "Card {numcard} concluído", "body": "Texto...\n{link}"}}: segue para "to"
     (padrão: o próximo item da lista); {campo} vira o valor do campo na instância e {link}, o link da instância;
     {"step": X} avisa quem executou a etapa X. Aponte botões ou ramos para ela pelo nome.
+    Subprocesso (etapa que inicia outro processo já existente no SE): {"name": "Rodar filho", "subprocess":
+    "<identificador do filho>", "wait": true (o pai espera o filho terminar), "share_form": true (o filho recebe os
+    dados do formulário), "copy_starter": true (mesmo iniciador), "to": "<próxima>"}, sem botões nem executor.
+    children (argumento): {"<identificador do filho>": export .procx do filho, já lido}; o export completo vai junto
+    no pacote (sem ele o import do SE descarta a etapa calado) e o import abre uma revisão nova do filho.
     description (argumento): descrição do processo.
     process_mail (argumento): {"start": bool, "finish": bool, "cancel": bool}: e-mails do próprio SE ao iniciar
     (para o responsável pelo processo, security.owner), ao encerrar (para o iniciador) e ao cancelar (iniciador,
@@ -102,7 +110,9 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
     do processo e ninguém a altera na execução; "starter" = o iniciador define quem consulta a instância.
     """
     form = seform.form_refs(form_doc)
-    b = _Build(template, form_doc, form, process_spec.plan(steps, security, process_mail))
+    plan = process_spec.plan(steps, security, process_mail)
+    kids = _children(plan.steps, identifier, children)
+    b = _Build(template, form_doc, form, plan, kids)
     b.add_lanes()
     b.add_nodes()
     b.add_edges()
@@ -115,8 +125,33 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
     b.assemble()
     b.process_data(identifier, name, description)
     out = copy.deepcopy(template)
-    out["data"]["PROCESS"] = [b.P]
+    pkg = {}  # o export completo de cada filho vai junto, como o SE exporta: [filhos..., pai]
+    for doc in kids.values():
+        for P in procx.processes(doc):
+            pkg.setdefault(P["processData"]["pmactivity"].get("idactivity"), P)
+    out["data"]["PROCESS"] = [*copy.deepcopy(list(pkg.values())), b.P]
     validate(out)
+    return out
+
+
+def _children(plan: list, identifier: str, children: dict | None) -> dict:
+    """Export (.procx do SE, já lido) de cada processo filho citado em subprocesso, pelo identificador."""
+    out = {}
+    for s, _ in plan:
+        if "subprocess" not in s:
+            continue
+        cid = s["subprocess"]
+        if cid == identifier:
+            raise ValueError(f"subprocesso '{s['name']}': o processo não pode iniciar a si mesmo")
+        doc = (children or {}).get(cid)
+        if doc is None:
+            raise ValueError(f"subprocesso '{s['name']}': falta o export do processo filho '{cid}' (children="
+                             f"{{'{cid}': <export .procx do filho>}}; o filho precisa existir no SE: exporte com "
+                             "se_export_process)")
+        got = procx.main_process(doc)["processData"]["pmactivity"].get("idactivity")
+        if got != cid:
+            raise ValueError(f"subprocesso '{s['name']}': o export informado para '{cid}' é do processo '{got}'")
+        out[cid] = doc
     return out
 
 
@@ -151,12 +186,13 @@ class _Build:
     """Processo em construção a partir do modelo e do plano das etapas. As fases rodam na ordem de build_process;
     os códigos temporários (nid) saem na ordem em que as fases os pedem."""
 
-    def __init__(self, template: dict, form_doc: dict, form: dict, plan: process_spec.Plan):
+    def __init__(self, template: dict, form_doc: dict, form: dict, plan: process_spec.Plan, kids: dict):
         self.form_doc, self.form, self.names, self.plan = form_doc, form, plan.names, plan.steps
         self.notify_of, self.sec, self.instances, self.mail = plan.notify, plan.security, plan.instances, plan.mail
         self.escalate_of = plan.escalate
         self.steps = [s for s, _ in plan.steps]
-        T = self.T = template["data"]["PROCESS"][0]
+        self.kids, self.sub_procs = kids, {}  # filhos: identificador -> export; cdproc -> (pmprocess, pmactrevision)
+        T = self.T = procx.main_process(template)
         self.P = copy.deepcopy(T)
         structs = self.structs = {**T["itemList"], **T["eventList"], **T["elmStructList"]}
         with_form = {a["cdstruct"] for a in T["structActionFormList"]}
@@ -226,7 +262,7 @@ class _Build:
         self.teams, self.lanes, self.lane_of, self.exec_of, self.lane_exec = \
             teams, lanes, lane_of, exec_of, lane_exec = {}, {}, {}, {}, {}
         for s, _ in self.plan:
-            if "decision" in s or "message" in s:
+            if "decision" in s or "message" in s or "subprocess" in s:
                 continue
             ex, lane_key = s.get("executor") or "iniciador", None
             who, field = process_spec.executor(ex, f"etapa '{s['name']}'")
@@ -253,6 +289,7 @@ class _Build:
         _style(start, START, BELOW, 60)
         self.nodes, self.activities, self.gen, self.acts, self.gws, self.msgs, self.node_lane, self.rich = \
             nodes, activities, gen, acts, gws, msgs, node_lane, rich = {}, {}, {}, [], [], [], {}, {}
+        self.subs = []
         prev_lane = self.lane_of[self.names[0]]
         for s, _ in self.plan:
             step = s["name"]
@@ -279,6 +316,28 @@ class _Build:
                 _style(e, "link", BELOW, LABEL_W)
                 nodes[step], node_lane[step] = e, prev_lane
                 msgs.append(e)
+                continue
+            if "subprocess" in s:  # inicia o processo filho; fica na raia da etapa anterior, sem botões nem executor
+                C = procx.main_process(self.kids[s["subprocess"]])
+                cd = C["processData"]["pmactivity"]
+                ccd, cgen = str(cd["cdactivity"]), str(cd.get("cdgenactivity"))
+                flag = lambda k: "1" if s.get(k, True) else "0"
+                g = node_from(self.act_tpl)
+                g.update(nmactivity=cd["nmactivity"], cdactivity=ccd, idstruct=cd["idactivity"], idactivity=cd["idactivity"],
+                         fgexecutortype=EXEC_STARTER, cdteam=None, cdformulaexecutor=None, cdrole=None,
+                         cdobjectassocgroup=None, cdassoc=None, cdmapping=None, qthours="0", txactivity=cd.get("txactivity"),
+                         fgfillcolor="1", activitytype="1", fgprocsync=flag("wait"), fgsystemactivity="0",
+                         idshape="SHAPE_BOX", nrshape="1", fgparentprostarter=flag("copy_starter"),
+                         fgformrecordparenttochild=flag("share_form"), fgattparenttochild="0", fgattchildtoparent="0",
+                         fgprioritytochild="0", fgprioritytoparent="0", fgformgridparenttochild="0",
+                         fgslatriggertoparent="0", **dict.fromkeys(SUB_EMPTY))
+                _style(g, "sub", CENTER, AW)
+                activities[ccd] = copy.deepcopy(cd)  # o registro do filho, como no export do SE
+                if cgen in C["gnActivityList"]:
+                    gen[cgen] = copy.deepcopy(C["gnActivityList"][cgen])
+                self.sub_procs[ccd] = copy.deepcopy((C["processData"]["pmprocess"], C["processData"]["pmactrevision"]))
+                nodes[step], node_lane[step] = g, prev_lane
+                self.subs.append(g)
                 continue
             prev_lane, who = self.lane_of[step], self.exec_of[step]
             team, minutes, desc = self.teams.get(who), _minutes(s), s.get("description")
@@ -476,7 +535,8 @@ class _Build:
         for src, i, dst, o in via_links:
             r = self.receiver(dst)
             st = self.steps[index[src]]  # sem botão (decisão ou mensagem), o link diz para onde; o ramo vai no fluxo
-            label = o["name"] if "decision" not in st and "message" not in st else "Cancelar" if dst == CANCELED else f"Para {dst}"
+            label = o["name"] if not any(k in st for k in ("decision", "message", "subprocess")) else \
+                "Cancelar" if dst == CANCELED else f"Para {dst}"
             sx, sy, conn, pos = link_spot(nodes[src], label, False, self.rects, self.segs)
             snd = self.link_node(LINK_SEND, label, node_lane[src], sx, sy, pos, dst == CANCELED or dst in self.to_cancel)
             rx, ry, _, _ = _box(r)
@@ -500,7 +560,7 @@ class _Build:
         optional = self.optional = optional_formula(self.form_doc)
         for s, outs in self.plan:
             a = self.nodes[s["name"]]
-            if "decision" in s or "message" in s:
+            if "decision" in s or "message" in s or "subprocess" in s:
                 continue
             for n, act in enumerate(outs, 1):
                 f = self.out_flow[(s["name"], n - 1)]
@@ -589,7 +649,7 @@ class _Build:
         self.process_gen = process_gen = T["processData"]["pmactivity"].get("cdgenactivity")
         P.update(
             laneList={lane["cdlane"]: lane for lane in self.lanes.values()},
-            itemList={s["cdstruct"]: s for s in [*self.acts, *self.gws]},
+            itemList={s["cdstruct"]: s for s in [*self.acts, *self.subs, *self.gws]},
             eventList={n["cdstruct"]: n for n in [self.start, *self.msgs]},
             elmStructList={n["cdstruct"]: n for n in [*self.links, *self.ends.values()]},
             sequenceFlowList=self.flows, structActionList=self.actions, structActionFormList=self.actforms,
@@ -606,7 +666,9 @@ class _Build:
             # (este fica quando há aviso por e-mail, que sai por ele, como nos processos reais)
             resourceList={}, resourceValuesList={}, actresList={}, restypeList={}, actinoutList={}, inoutList={},
             inouttypeList={}, departmentActInList=[], departmentActOutList=[], structAttribList={}, procAttribList={},
-            adAttribList={}, slaList={}, processList={}, processRevisionList={},  # subprocessos embutidos no modelo
+            adAttribList={}, slaList={},  # cabeçalho e revisão dos filhos (os do modelo são de outro processo)
+            processList={cd: x[0] for cd, x in self.sub_procs.items()},
+            processRevisionList={cd: x[1] for cd, x in self.sub_procs.items()},
             **({} if self.emails() else {"mailServerList": {}}),
         )
         _drop_inherited(P)

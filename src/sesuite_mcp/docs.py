@@ -1,7 +1,7 @@
 """Documentação em Markdown a partir dos exports (.procx / .seform), sem acessar o SE Suite."""
 import re
 
-from .formats import seform
+from .formats import procx, seform
 from .process_spec import after_text
 from .rules import decode, existing_rules
 
@@ -66,7 +66,7 @@ def _name(n):
 
 def process_markdown(doc: dict) -> str:
     out = []
-    for P in doc["data"]["PROCESS"]:
+    for P in [procx.main_process(doc)]:  # os filhos de subprocesso vêm no pacote como outros processos
         meta = P["processData"]["pmactivity"]
         nodes = {**P["itemList"], **P["eventList"], **P["elmStructList"]}
         outgoing = {}
@@ -85,7 +85,9 @@ def process_markdown(doc: dict) -> str:
         status = {k: f"{v.get('idrevisionstatus')} - {v.get('nmrevisionstatus')}" for k, v in rs.items()}
         escalations = _escalations(P, teams)
 
-        out += [f"# {meta['idactivity']} - {meta['nmactivity']}", ""]
+        # o nome vale o da revisão: o import de um identificador existente não troca o do cabeçalho (pmactivity)
+        title = (P["processData"].get("pmactrevision") or {}).get("nmactivity") or meta["nmactivity"]
+        out += [f"# {meta['idactivity']} - {title}", ""]
         if meta.get("txactivity"):
             out += [meta["txactivity"], ""]
         pd = P["processData"]
@@ -115,9 +117,13 @@ def process_markdown(doc: dict) -> str:
                             key=lambda m: int(m.get("nrorder") or 0))
         order += [n for n in nodes.values() if n["cdstruct"] not in seen]
         for i, n in enumerate(order, 1):
-            kind = KINDS.get(n["fgtype"], f"Elemento tipo {n['fgtype']}")
+            sub = n["fgtype"] == "1" and n.get("activitytype") == "1"
+            kind = "Subprocesso" if sub else KINDS.get(n["fgtype"], f"Elemento tipo {n['fgtype']}")
             out.append(f"### {i}. {_name(n)} ({kind})")
-            if n["fgtype"] == "1":
+            if sub:
+                out.append(f"- Subprocesso: `{n.get('idstruct')}` ("
+                           f"{'espera o filho terminar' if n.get('fgprocsync') == '1' else 'não espera o filho'})")
+            if n["fgtype"] == "1" and not sub:
                 ex = n.get("fgexecutortype")
                 out.append(f"- Raia: {lanes.get(n.get('cdlane'), '-')}")
                 who = EXECUTORS.get(ex, f"tipo {ex}")

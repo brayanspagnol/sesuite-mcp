@@ -1,6 +1,6 @@
 [project]
 name = "sesuite-mcp"
-version = "0.5.1"
+version = "0.6.0"
 description = "Servidor MCP para criar formulários, processos e workflows no SoftExpert SE Suite"
 readme = "README.md"
 license = "MIT"

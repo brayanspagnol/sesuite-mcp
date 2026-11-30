@@ -17,7 +17,7 @@ from . import process_builder as pb
 from . import process_draw as draw
 from . import process_spec as spec
 from . import rules
-from .formats import seform
+from .formats import procx, seform
 from .process_draw import _box, _xy
 
 ACT, START, END, XOR, SEND, RECV, MSG = draw.ACT, draw.START, draw.END, draw.XOR, draw.LINK_SEND, draw.LINK_RECV, draw.MSG
@@ -113,9 +113,10 @@ def _scene(P: dict) -> tuple[list, list]:
     return rects, segs
 
 
-def overlaps(doc: dict) -> set:
-    """Choques no desenho: pares de caixas/rótulos que se sobrepõem e fluxos que atravessam etapa ou rótulo alheio."""
-    P = doc["data"]["PROCESS"][0]
+def overlaps(doc: dict, P: dict | None = None) -> set:
+    """Choques no desenho: pares de caixas/rótulos que se sobrepõem e fluxos que atravessam etapa ou rótulo alheio.
+    P: o processo do pacote (padrão: o principal)."""
+    P = P or procx.main_process(doc)
     rects, segs = _scene(P)
     out = set()
     for i, a in enumerate(rects):
@@ -146,7 +147,7 @@ def _reach(P: dict) -> set:
 
 class _Patch:
     def __init__(self, doc: dict, form_doc: dict | None):
-        self.P = P = doc["data"]["PROCESS"][0]
+        self.P = P = procx.main_process(doc)  # num pacote [filho, pai], o pai; o filho fica como veio
         for k in ("formulaList", "formulaFormList", "teamList", "formAssocList", "activityList", "gnActivityList"):
             P[k] = _dict(P.get(k))
         self.form, self.warn, self.moved = form_doc, [], False
@@ -619,12 +620,18 @@ class _Patch:
             [{**base, "cdaccessrolefield": e} for e in events or [spec.ON_START]]
         n.update(dict.fromkeys(ALERT), fgnotification="1" if events else "2", **alert)
 
+    def no_sub(self, n: dict) -> None:
+        if n.get("activitytype") == "1":  # o registro dela é o do filho embutido no pacote
+            raise ValueError(f"'{_label(n)}' é uma etapa de subprocesso: o se_patch_process ainda não altera essa etapa "
+                             "(gere o processo de novo com se_build_process)")
+
     def records(self, n: dict) -> tuple[dict, dict]:
         a = self.P["activityList"].get(n.get("cdactivity")) or {}
         return a, self.P["gnActivityList"].get(a.get("cdgenactivity")) or {}
 
     def rename_step(self, old: str, new: str) -> None:
         n = self.find(old)
+        self.no_sub(n)
         self.check_name(new, skip=n)
         label, ident = _label(n), n.get("idstruct")
         if n["fgtype"] != ACT:
@@ -654,6 +661,7 @@ class _Patch:
 
     def set_step(self, name: str, props: dict) -> None:
         n = self.find(name, (ACT,))
+        self.no_sub(n)
         if not isinstance(props, dict) or not props or set(props) - SETTABLE:
             raise ValueError(f"set_step de '{name}' aceita {sorted(SETTABLE)}: {props!r}")
         a, g = self.records(n)
@@ -699,11 +707,14 @@ class _Patch:
         f = self.pick(x, action, "action")
         dst = self.final(f)
         with_acts = {a["cdstruct"] for a in P["structActionList"]}
-        plain = lambda n: (n["fgtype"] == ACT and n["cdstruct"] in with_acts and n.get("fgprocsync") is None
-                           and n.get("fgautoexecution") in (None, "0", "2") and n.get("fgsystemactivity") in (None, "0")
-                           and not n.get("cdextapp") and not n.get("cdwsconfig") and n.get("cdactivity") in P["activityList"])
-        tpl = x if plain(x) else next((n for n in sorted(P["itemList"].values(), key=lambda n: _int(n.get("nrorder")))
-                                       if plain(n)), None)
+        plain = lambda n, sync=(None,): (
+            n["fgtype"] == ACT and n["cdstruct"] in with_acts and n.get("fgprocsync") in sync
+            and n.get("fgautoexecution") in (None, "0", "2") and n.get("fgsystemactivity") in (None, "0")
+            and not n.get("cdextapp") and not n.get("cdwsconfig") and n.get("cdactivity") in P["activityList"])
+        items = sorted(P["itemList"].values(), key=lambda n: _int(n.get("nrorder")))
+        # no export de processo com subprocesso as etapas comuns vêm com fgprocsync "0" (o subprocesso tem "1")
+        tpl = x if plain(x) else next((n for n in items if plain(n)), None) or \
+            next((n for n in items if plain(n, (None, "0"))), None)
         if tpl is None:
             raise pb.TemplateError("o processo não tem etapa comum (com botões, sem execução automática) para servir de modelo")
         carry = {k: f.get(k) for k in ("cdformula", "fgdefaultflow", "nrorder", "fgexecutegateway")} if x["fgtype"] == XOR else {}
@@ -747,6 +758,7 @@ class _Patch:
 
     def remove_step(self, name: str) -> None:
         x = self.find(name)
+        self.no_sub(x)
         if x["fgtype"] not in (ACT, MSG):
             raise ValueError(f"'{name}': só etapas e mensagens saem por remove_step (decisão tem mais de um caminho)")
         if any(self.nodes[f["cdstructfrom"]]["fgtype"] == START for f in self.ins(x["cdstruct"])) or x.get("nrorder") == "1":
@@ -793,6 +805,7 @@ class _Patch:
     def add_action(self, step, action: dict, caption: str | None = "", like: dict | None = None) -> None:
         P = self.P
         x = self.find(step, (ACT,))
+        self.no_sub(x)
         if not isinstance(action, dict) or set(action) - {"name", "to", "skip_required"} or not isinstance(action.get("name"), str) \
                 or not action["name"].strip() or "to" not in action:
             raise ValueError(f"botão: {{'name': ..., 'to': '<etapa>' | '@finalizado' | '@cancelado', 'skip_required': bool}}: {action!r}")
@@ -824,6 +837,7 @@ class _Patch:
 
     def remove_action(self, step: str, action: str) -> None:
         x = self.find(step, (ACT,))
+        self.no_sub(x)
         a = self.action(x, action)
         if len(self.actions(x)) == 1:
             raise ValueError(f"'{action}' é o único botão de '{_label(x)}': a etapa ficaria sem saída")
@@ -837,6 +851,7 @@ class _Patch:
 
     def rename_action(self, step: str, action: str, name: str) -> None:
         x = self.find(step, (ACT,))
+        self.no_sub(x)
         a = self.action(x, action)
         if not isinstance(name, str) or not name.strip() or any(b["nmaction"] == name for b in self.actions(x)):
             raise ValueError(f"nome de botão inválido ou repetido em '{_label(x)}': {name!r}")
@@ -851,6 +866,7 @@ class _Patch:
 
     def retarget_action(self, step: str, action: str, to: str) -> None:
         x = self.find(step, (ACT,))
+        self.no_sub(x)
         a = self.action(x, action)
         f = self.flows[a["cdtargetflow"]]
         dst = self.target(to, x)
@@ -952,8 +968,8 @@ def patch_process(doc: dict, changes: list[dict] | dict, form_doc: dict | None =
     sobrepor no desenho, se sobrar referência ao que saiu ou se o motor recusaria o processo (validate).
     """
     doc = copy.deepcopy(doc)
-    before, reach = overlaps(doc), _reach(doc["data"]["PROCESS"][0])
-    p = _Patch(doc, form_doc)
+    p = _Patch(doc, form_doc)  # o principal é escolhido antes: tirar um subprocesso deixa o filho sem quem o chame
+    before, reach = overlaps(doc, p.P), _reach(p.P)
     for change in [changes] if isinstance(changes, dict) else changes:
         for kind, arg in change.items():
             shape = OPS.get(kind)
@@ -977,10 +993,10 @@ def patch_process(doc: dict, changes: list[dict] | dict, form_doc: dict | None =
                 getattr(p, kind)(**item)
     p.grow_lanes()
     p.check_refs()
-    P = doc["data"]["PROCESS"][0]
+    P = p.P
     nodes = {**P["itemList"], **P["eventList"], **P["elmStructList"]}
     alive = lambda c: c.rstrip("#")[2:] in P["sequenceFlowList"] if c.startswith("f:") else c.rstrip("#") in nodes
-    new = [k for k in overlaps(doc) - before if all(map(alive, k))]
+    new = [k for k in overlaps(doc, P) - before if all(map(alive, k))]
 
     def name(c):
         c = c.rstrip("#")

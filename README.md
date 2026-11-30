@@ -262,6 +262,7 @@ Feito:
 - [x] Busca de instâncias e limpeza de testes
 - [x] Gerador de processo reorganizado e linguagem de condição única para regras e decisões
 - [x] Escalonamento por prazo (troca de executor e aviso depois de N horas)
+- [x] Subprocesso (etapa que inicia outro processo, esperando ou não o fim dele)
 - [x] Notificações: etapas de mensagem por e-mail, aviso ao executor, alertas de vencimento e atraso, e-mails do
   processo
 - [x] Skill de design visual dos formulários, com o tema nas cores da marca
@@ -271,7 +272,7 @@ Feito:
 Próximos:
 
 - [ ] Listas e grades ligadas a outra tabela em formulários gerados (hoje: grupo de opções)
-- [ ] Subprocesso e atividade de sistema (integração REST, ex.: N8N)
+- [ ] Atividade de sistema (integração REST, ex.: N8N)
 - [ ] Executor "gestor do iniciador" validado em execução
 - [ ] Formulários responsivos
 

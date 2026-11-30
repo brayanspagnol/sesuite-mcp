@@ -4,6 +4,24 @@ Todas as mudanças relevantes do sesuite-mcp. O formato segue o [Keep a Changelo
 e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/). Antes da 1.0, uma versão menor
 (0.x.0) pode mudar parâmetros de ferramentas.
 
+## [0.6.0] - 2026-11-30
+
+### Adicionado
+
+- Subprocesso: etapa que inicia outro processo do SE (`{"subprocess": "<identificador>", "wait": true}`), esperando
+  ou não o fim do filho, com os dados do formulário compartilhados e o mesmo iniciador. O `se_build_process` recebe
+  o export do filho (`children_procx`) e o embute no arquivo, como o SE exporta; sem ele o SE descartaria a etapa
+  sem avisar, e o import recusa esse caso antes de enviar.
+- `se_import_process` libera a revisão que o import abre em cada processo filho e devolve o resultado em
+  `children`.
+
+### Alterado
+
+- Exports de processo com subprocesso (filho antes do pai) passam a ser lidos pelo processo principal em
+  `se_patch_process`, `se_document_process`, `se_preview_process` e `se_delete`; antes eles pegavam o filho.
+- `se_patch_process` recusa alterar a própria etapa de subprocesso (renomear, tirar, botões).
+- A documentação do processo usa o nome da revisão, que é o que o SE mostra.
+
 ## [0.5.1] - 2026-11-30
 
 ### Corrigido
@@ -169,6 +187,7 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 - Liberação de revisão, início de workflow, tarefas e execução de etapas.
 - Documentação em Markdown de processos e formulários; guia do agente (skill, prompt e recursos MCP).
 
+[0.6.0]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.3.1...v0.4.0
