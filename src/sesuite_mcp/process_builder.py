@@ -21,6 +21,12 @@ SE, SENAO, FIM, RETORNO, VERDADEIRO, FALSO, VALORCAMPO, E, OU = (
     "$207439", "$207440", "$207406", "$207452", "$207450", "$207404", "$208037", "$202379", "$202377")
 ALTERAREXECUTOR = "$314256"  # op.changeExecutor(idActivity, 3, <matrícula>, '') nas fórmulas de executor da atividade
 EXEC_MANAGER = "13"  # executor = gestor do iniciador (visto em processo real; não testado em execução)
+# gestor do workflow e responsável pelo processo (processData): controle 7 = equipe, 3 = área (vistos nos reais);
+# papel funcional (cdrole*) fica vazio: não está entre as dependências que o import liga
+CTRL_TEAM = "7"
+WF_MANAGER = ("fgctrlwfmanager", "cdteamwfmanager", "cdrolewfmanager", "cduserwfmanager", "cddeptwfmanager", "cdposwfmanager")
+OWNER = ("fgctrlmanager", "cdteammanager", "cdrolemanager", "cdusermanager", "cddeptmanager", "cdpositionmanager")
+SECURITY_KEYS = {"manager", "owner", "inherit_type", "instances"}
 # padrão visual dos processos reais (preenchimento, borda, espessura): etapa azul, decisão laranja, início amarelo,
 # fim vermelho; links azuis sem borda e, para cancelar, vermelhos
 STYLE = {ACT: ("#8FD9ED", "#0078B3", "2"), XOR: ("#F9C590", "#CB7000", "4"), START: ("#FBEE8C", "#D1AB00", "2"),
@@ -221,7 +227,7 @@ def build_linear(template: dict, identifier: str, name: str, steps: list[str], f
 
 
 def build_process(template: dict, identifier: str, name: str, steps: list[dict], form_doc: dict,
-                  description: str | None = None) -> dict:
+                  description: str | None = None, security: dict | None = None) -> dict:
     """Processo com raias por executor e o formulário `form_doc` em todas as etapas.
 
     steps: [{"name": "Triagem", "executor": {"team": "TI*", "name": "Equipe TI"},
@@ -245,6 +251,13 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
     a etapa vai para o usuário cuja matrícula está no campo (preencha com a regra {"from": "usuario_matricula"});
     com o campo vazio, fica com o fallback. Essas etapas ficam numa raia própria, com o "name" do executor
     (padrão "Responsável").
+    security (argumento): {"manager": {"team": "GES-SE", "name": ...}, "owner": {"team": ...},
+                           "inherit_type": true, "instances": "process" | "starter"}
+    manager: gestor do workflow (gestor das instâncias); padrão: a primeira equipe executora (sem nenhuma, fica o
+    do modelo). owner: responsável pelo processo (padrão: o do modelo). inherit_type: o processo herda a lista de
+    segurança do tipo do processo-modelo (quem vê e quem inicia); sem ele, vale o do modelo (lista própria, que o
+    .procx não leva: configure no SE). instances: "process" (padrão, como nos reais) = a instância segue a lista
+    do processo e ninguém a altera na execução; "starter" = o iniciador define quem consulta a instância.
     """
     form = seform.form_refs(form_doc)
     if not steps:
@@ -270,6 +283,19 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
             if a["to"] not in names and a["to"] not in _END_STATUS:
                 raise ValueError(f"'{s['name']}': destino '{a['to']}' não existe")
         plan.append((s, outs))
+    sec = {} if security is None else security
+    if not isinstance(sec, dict) or set(sec) - SECURITY_KEYS:
+        raise ValueError("security aceita só 'manager', 'owner', 'inherit_type' e 'instances'. Quem inicia e quem vê "
+                         "o processo não vão no .procx: herde do tipo ('inherit_type': true) ou configure no SE "
+                         "(Segurança do processo)")
+    for k in ("manager", "owner"):
+        if k in sec and not (isinstance(sec[k], dict) and isinstance(sec[k].get("team"), str) and sec[k]["team"]):
+            raise ValueError(f"security.{k}: {{'team': '<identificador da equipe>', 'name': ...}} (só equipe)")
+    if not isinstance(sec.get("inherit_type", False), bool):
+        raise ValueError("security.inherit_type: true ou false")
+    instances = sec.get("instances", "process")
+    if instances not in ("process", "starter"):
+        raise ValueError("security.instances: 'process' ou 'starter'")
 
     T = template["data"]["PROCESS"][0]
     P = copy.deepcopy(T)
@@ -309,6 +335,16 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
 
     # raias: uma por executor, na ordem em que aparecem; executor vindo de campo ganha raia própria
     teams, lanes, lane_of, exec_of, lane_exec = {}, {}, {}, {}, {}
+
+    def add_team(t: dict) -> dict:
+        """Equipe no teamList com código temporário (o import liga ao cdteam real pelo idteam)."""
+        if t["team"] not in teams:
+            if team_tpl is None:
+                raise TemplateError("o processo-modelo não tem equipe para servir de modelo")
+            teams[t["team"]] = {**copy.deepcopy(team_tpl), "cdteam": nid(), "idteam": t["team"],
+                                "nmteam": t.get("name") or t["team"], "oidpermission": None, "cdmapping": None}
+        return teams[t["team"]]
+
     for s, _ in plan:
         if "decision" in s:
             continue
@@ -320,12 +356,7 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
         if ex not in ("iniciador", "gestor") and not (isinstance(ex, dict) and ex.get("team")):
             raise ValueError(f"etapa '{s['name']}': executor deve ser 'iniciador', 'gestor', {{'team': '<equipe>'}} "
                              f"ou {{'field': '<campo com a matrícula>', 'fallback': ...}}")
-        key = ex if ex in ("iniciador", "gestor") else ex["team"]
-        if key not in ("iniciador", "gestor") and key not in teams:
-            if team_tpl is None:
-                raise TemplateError("o processo-modelo não tem equipe para servir de modelo")
-            teams[key] = {**copy.deepcopy(team_tpl), "cdteam": nid(), "idteam": key, "nmteam": ex.get("name") or key,
-                          "oidpermission": None, "cdmapping": None}
+        key = ex if ex in ("iniciador", "gestor") else add_team(ex)["idteam"]
         if lane_key is None:
             lane_key = key
             lane_name = {"iniciador": "Iniciador", "gestor": "Gestor do iniciador"}.get(key) or teams[key]["nmteam"]
@@ -333,6 +364,9 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
             lanes[lane_key] = {**copy.deepcopy(lane_tpl), "cdlane": nid(), "nmlane": lane_name}
         lane_of[s["name"]], exec_of[s["name"]] = lane_key, key
         lane_exec.setdefault(lane_key, key)
+    # o gestor do modelo é de outro processo: sem pedido, a primeira equipe executora assume
+    manager = add_team(sec["manager"]) if "manager" in sec else next(iter(teams.values()), None)
+    owner = add_team(sec["owner"]) if "owner" in sec else None
     lx, ly = map(float, lane_tpl["nmpositionxpdl"].split(","))
     link_tpl = {t: next((v for v in structs.values() if v["fgtype"] == t), None) for t in (LINK_SEND, LINK_RECV)}
 
@@ -401,7 +435,7 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
     ends = {}
     for k in sorted(end_tpls):
         src = next(src for src, _, dst, _ in edges if dst == k)
-        ends[k] = node_from(end_tpls[k])
+        ends[k] = node_from(end_tpls[k], fgexecutortype=EXEC_STARTER, cdteam=None, cdrole=None)  # sem equipe do modelo
         style(ends[k], END, BELOW, LABEL_W)
         node_lane[k] = "cancelamento" if k == CANCELED else node_lane[src]
         nodes[k] = ends[k]
@@ -677,6 +711,16 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
         teamList={t["cdteam"]: t for t in teams.values()},
         processFormList={form["oidform"]: {**copy.deepcopy(procform_tpl), **form}},
     )
+    pd = P["processData"]
+    for fields, team, recs in ((WF_MANAGER, manager, ("pmprocess", "pmactrevision")), (OWNER, owner, ("pmprocess",))):
+        if team:
+            for r in recs:
+                pd[r].update(dict.fromkeys(fields[2:]), **{fields[0]: CTRL_TEAM, fields[1]: team["cdteam"]})
+    for r in ("pmprocess", "pmactrevision"):
+        pd[r].update(fgmodelwfsecurity="1" if instances == "process" else "0",
+                     fgstartereditsecur="1" if instances == "starter" else "0")
+    if "inherit_type" in sec:
+        pd["pmactivity"]["fgusetypeaccess"] = "1" if sec["inherit_type"] else "0"
     for k in ("pmactrevision", "pmactivity"):
         P["processData"][k].update(idactivity=identifier, nmactivity=name)
     if description is not None:  # descrição do processo: na revisão e no registro genérico, como nos reais

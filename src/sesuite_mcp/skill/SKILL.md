@@ -23,6 +23,22 @@ Antes de qualquer ferramenta, levante o que faltar (pergunte só o que não dá 
 - **Testes**: tarefas de equipe aparecem para todos os membros. Confirme com o usuário qual equipe pode receber
   tarefas de teste.
 
+### Segurança (pergunte antes de gerar o processo)
+
+- Quem pode **iniciar** a solicitação (uma equipe, uma área, a empresa toda)?
+- Quem pode **ver** as solicitações além de quem participa delas?
+- Quem é o **gestor do workflow** (acompanha, reatribui, cancela) e o **responsável pelo processo** (altera a
+  segurança)?
+- O solicitante deve escolher quem consulta a solicitação dele?
+- O formulário terá dados sensíveis (salário, documentos, saúde)? Então a tabela precisa de categoria restrita.
+
+Padrões seguros: passe `security` ao `se_build_process` com `manager` e `owner` = a equipe que atende (nunca
+deixe o gestor herdado do processo-modelo); mantenha `instances: "process"`; nunca libere para "Todos" sem
+pedido explícito. Quem inicia e quem vê **não vão no arquivo** do SE: ou o processo herda a lista do tipo de
+processo (`inherit_type: true`, só se o tipo do processo-modelo for da área certa), ou alguém configura depois
+do import (dados do processo > Segurança). Diga ao usuário o que ficou valendo e o que falta configurar. As
+listas de notificação das etapas não são segurança: quem executa é o executor da etapa.
+
 ## 2. Desenhar o formulário (`se_build_form`)
 
 Monte as seções pela ordem em que o processo acontece (mais exatamente, na ordem em que passam a aparecer: uma
@@ -117,12 +133,16 @@ Confira com `se_preview_process` antes de importar.
    identificadores e use `se_update_form_layout`. Para mudar o processo, importe de novo o mesmo identificador
    (cria uma nova revisão) e libere. Não crie um artefato novo a cada tentativa.
 5. Deixe claro no título das instâncias e nos nomes que são testes ("pode excluir").
+6. Não deixe testes duplicados: cenário novo entra como revisão do mesmo formulário e processo de teste. Para
+   limpar, `se_delete`: primeiro as instâncias (`kind="instance"`, pela record_key), depois o processo e o
+   formulário. Excluir é definitivo: só artefatos de teste, ou o item exato que o usuário confirmou.
 
 Exemplo completo e testado no SE (kanban com 8 colunas, decisão, executor pelo campo, matriz por etapa,
 histórico): `examples/kanban/` (`form.json`, `rules.json`, `steps.json`).
 
-`se_execute_step` grava pela API e **não roda as regras do formulário** (preenchimentos, obrigatórios
-condicionais, histórico): para validar regras, execute a etapa pela tela.
+`se_execute_step` executa pela tela: regras e obrigatórios rodam como para o usuário. Use `loaded` para
+conferir o que as regras preencheram e o histórico da instância para ver quem recebeu a etapa. Não serve para
+etapa com contrassenha, escolha de executor ou aprovação; `ui=false` grava pela API, sem as regras.
 
 ## 6. Alterar o que já existe (revisões)
 

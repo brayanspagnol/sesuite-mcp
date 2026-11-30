@@ -10,6 +10,8 @@ import re
 from datetime import datetime
 from html.parser import HTMLParser
 
+from playwright.async_api import TimeoutError as PlaywrightTimeout
+
 from .api import SEError, _json
 from .browser import Session
 
@@ -153,11 +155,133 @@ async def _save_forms(s: Session, pre: str, task_html: str, values: dict) -> lis
     return list(pending)
 
 
+_TASK_READY = """code => { try {
+    const r = ribbonFrame, forms = r.listFormsIframe || [];
+    return typeof window['executeActivityAction_btnAction_' + code] === 'function' && r.document.readyState === 'complete'
+        && typeof r.verify === 'function' && forms.every(f => {
+            const div = r.document.getElementById('div_frame_' + f.idframe), doc = r.document.getElementById('frame_' + f.idframe).contentDocument;
+            return !div || div.getAttribute('loaded') != 1 || (doc.URL !== 'about:blank' && doc.readyState === 'complete');
+        });
+} catch (e) { return false } }"""
+
+# lê os campos pelos rótulos e preenche disparando os eventos que as regras de "alterar" escutam
+_TASK_FILL = """values => {
+    const wins = (window.listFormsIframe || []).filter(f => f.fgenabled != 1)
+        .map(f => document.getElementById('frame_' + f.idframe)).filter(w => w && w.contentWindow).map(w => w.contentWindow);
+    for (const w of wins) {  // aviso de regra (op.getAlert) e janela aberta por regra iriam para window.top, o workspace
+        if (w.op) w.op.getAlert = m => w.alert(m);
+        w.open = url => w.alert('a regra tentou abrir outra janela: ' + url);
+    }
+    const fields = wins.flatMap(w => [...w.document.querySelectorAll('input[label], textarea[label], select[label]')]);
+    const name = e => e.getAttribute('label').trim(), loaded = {}, unknown = [], readonly = [];
+    for (const e of fields) {
+        if (e.type !== 'radio') loaded[name(e)] = e.type === 'checkbox' ? e.checked : e.value;
+        else if (e.checked) loaded[name(e)] = true;
+    }
+    for (const [label, text, on] of values) {
+        const e = fields.find(x => name(x) === label);
+        if (!e) unknown.push(label);
+        else if (e.disabled || e.readOnly) readonly.push(label);
+        else if (e.type === 'checkbox' || e.type === 'radio') { if (e.checked !== on) e.click(); }
+        else {
+            e.value = text;
+            for (const t of ['input', 'change', 'blur']) e.dispatchEvent(new Event(t, {bubbles: t !== 'blur'}));
+        }
+    }
+    return {loaded, unknown, readonly};
+}"""
+
+# aciona o botão da ação como a faixa faz; o que a tela faria em window.top (no iframe, o workspace) fica aqui
+_TASK_RUN = """([code, ms]) => new Promise(done => {
+    const f = document.getElementById('form');
+    if (verifyCounterSignRequired()) return done({error: 'a etapa pede contrassenha, que só a tela do SE confirma'});
+    window.counterSign = {verify: (reason, op, next) => next()};  // sem contrassenha o original só chama next
+    window.open = parent.open = url => done({error: 'a tela tentou abrir outra janela: ' + url});
+    f.submit = () => {  // envio final como fetch: a resposta é feita para a janela própria da tela
+        const save = (f.action.match(/[?&]save=(\\d)/) || [])[1];
+        fetch(f.action, {method: 'POST', body: new URLSearchParams(new FormData(f)), credentials: 'include'})
+            .then(async r => done({save, status: r.status, body: await r.text()}), e => done({error: String(e)}));
+    };
+    window.registerAction = (call, name) => {
+        parent.executedAction = name;
+        if (!/^verify\\('0'/.test(call)) return done({error: 'a ação pede escolher o executor da próxima etapa (outra janela)'});
+        try { window.lastAction = call; if (!eval(call)) done({refused: true}); } catch (e) { done({error: String(e)}); }
+    };
+    parent['executeActivityAction_btnAction_' + code]();
+    setTimeout(() => done({error: 'a tela não concluiu a execução em ' + ms / 1000 + ' s'}), ms);
+})"""
+
+
+async def _execute_ui(s: Session, pre: str, record_key: str, task: str, act: dict, values: dict) -> tuple[dict, str]:
+    """Executa pela tela da tarefa num iframe invisível: as regras do formulário rodam como para o usuário."""
+    vals = [[k, str(v), _truthy(v)] for k, v in values.items()]
+    msgs = []
+    try:
+        async with s.legacy_frame(f"{pre}workflow/wf_gen_instance/wf_gen_instance_data.php?oid={task}"
+                                  f"&idprocess={record_key}&typeScreen=2&REF=3") as (outer, msgs):
+            try:
+                await outer.wait_for_function(_TASK_READY, arg=act["code"], polling=500, timeout=60000)
+            except PlaywrightTimeout:
+                raise SEError("a tela da etapa não carregou em 60 s (sessão expirada ou etapa sem a ação?)")
+            await outer.wait_for_timeout(1000)  # regras de carregar que terminam depois do load
+            ribbon = next(f for f in outer.child_frames if f.name == "ribbonFrame")
+            form = await ribbon.evaluate(_TASK_FILL, vals)
+            if form["readonly"]:
+                raise SEError(f"campos só leitura nesta etapa: {form['readonly']}")
+            res = await ribbon.evaluate(_TASK_RUN, [act["code"], 90000])
+    finally:  # a tela monta o apontamento de horas no window.top, que aqui é o workspace
+        try:
+            await s.page.evaluate("() => document.getElementById('timesheetByActivityContainer')?.remove()")
+        except Exception:  # página principal navegando ou fechada
+            pass
+    why = " ".join(m for m in msgs if m) or "sem mensagem"
+    if res.get("error"):
+        raise SEError(f"{res['error']}; mensagens: {why}")
+    if res.get("refused"):
+        raise SEError(f"o SE recusou a ação '{act['name']}': {why}")
+    if res["status"] != 200:
+        raise SEError(f"execução recusada: HTTP {res['status']}")
+    if res["save"] != "2":
+        raise SEError(f"a etapa não foi executada, só os dados foram salvos: {why}")
+    return {"loaded": form["loaded"], "unknown_fields": form["unknown"], "messages": msgs}, res["body"]
+
+
+async def _execute_api(s: Session, pre: str, record_key: str, task: str, act: dict, values: dict) -> tuple[dict, str]:
+    """Grava o formulário e posta a ação direto, sem a tela: as regras do formulário não rodam."""
+    page = (await s.request("GET", f"{pre}workflow/wf_task/task_open_activity.php?oid={task}&idprocess={record_key}"
+                            f"&typeScreen=2&REF=3&classPath=workflow/wf_instance/class.wf_activity_data.inc&cdprod=39"
+                            f"&key=instance&className=wf_activity_data&idProcess={record_key}"))["body"]
+    form = re.search(r'<form name="form" id="form"[^>]*action="([^"]+)"', page)
+    suffix = re.search(r"action\+='(&oidprocess=[^']*&save=)'\+type_save", page)
+    where = re.search(r"action\+='&_whereautomation=([^']*)'", page)
+    if not (form and suffix and where):
+        raise SEError("tela da etapa não tem o formato esperado (versão do SE diferente?)")
+    missing = await _save_forms(s, pre, page, values)
+
+    start, end = form.start(), page.find("</form>", form.start())
+    body = {f["name"]: html.unescape(f["value"]) for f in _inputs(page[start:end])}
+    pid = re.search(r"getElementById\('hidden_idprocess'\)\.value = '([^']*)'", page)
+    pnm = re.search(r"getElementById\('hidden_nmprocess'\)\.value = '([^']*)'", page)
+    cap = re.search(r"caption\.value = '([^']*)'", page)
+    body.update(struct_action=act["code"], hidden_idprocess=pid.group(1) if pid else body.get("hidden_idprocess", ""),
+                hidden_nmprocess=pnm.group(1) if pnm else body.get("hidden_nmprocess", ""),
+                fgsendactionplanto="0", _windowTitle=cap.group(1) if cap else "")
+    action_url = html.unescape(form.group(1)).replace("../../", pre, 1)
+    url = f"{action_url}{suffix.group(1)}2&fgsendactionplanto=0&_whereautomation={where.group(1)}&saveIdentification=0"
+    r = await s.request("POST", url, form=body)
+    if r["status"] != 200:
+        raise SEError(f"execução recusada: HTTP {r['status']}")
+    return {"unknown_fields": missing}, r["body"]
+
+
 async def execute_step(s: Session, record_key: str, step: str | None = None, action: str = "Avançar",
-                       values: dict | None = None) -> dict:
+                       values: dict | None = None, ui: bool = True) -> dict:
     """Executa uma etapa habilitada da instância (preenchendo o formulário) e devolve as próximas etapas.
 
     step: nome ou identificador da etapa; se omitido, usa a única etapa habilitada.
+    ui: executa pela tela da tarefa (num iframe invisível, sem abrir aba), com as regras do formulário, a validação
+    dos obrigatórios e o retorno "loaded" (valores depois das regras de carregar). ui=False grava direto pela API,
+    sem as regras (reserva para quando a tela não serve).
     """
     steps = await enabled_steps(s, record_key)
     if step:
@@ -178,29 +302,7 @@ async def execute_step(s: Session, record_key: str, step: str | None = None, act
         raise SEError(f"a etapa '{st['name']}' não está atribuída ao usuário logado")
 
     pre = await legacy_prefix(s)
-    page = (await s.request("GET", f"{pre}workflow/wf_task/task_open_activity.php?oid={task}&idprocess={record_key}"
-                            f"&typeScreen=2&REF=3&classPath=workflow/wf_instance/class.wf_activity_data.inc&cdprod=39"
-                            f"&key=instance&className=wf_activity_data&idProcess={record_key}"))["body"]
-    form = re.search(r'<form name="form" id="form"[^>]*action="([^"]+)"', page)
-    suffix = re.search(r"action\+='(&oidprocess=[^']*&save=)'\+type_save", page)
-    where = re.search(r"action\+='&_whereautomation=([^']*)'", page)
-    if not (form and suffix and where):
-        raise SEError("tela da etapa não tem o formato esperado (versão do SE diferente?)")
-    missing = await _save_forms(s, pre, page, values or {})
-
-    start, end = form.start(), page.find("</form>", form.start())
-    body = {f["name"]: html.unescape(f["value"]) for f in _inputs(page[start:end])}
-    pid = re.search(r"getElementById\('hidden_idprocess'\)\.value = '([^']*)'", page)
-    pnm = re.search(r"getElementById\('hidden_nmprocess'\)\.value = '([^']*)'", page)
-    cap = re.search(r"caption\.value = '([^']*)'", page)
-    body.update(struct_action=act["code"], hidden_idprocess=pid.group(1) if pid else body.get("hidden_idprocess", ""),
-                hidden_nmprocess=pnm.group(1) if pnm else body.get("hidden_nmprocess", ""),
-                fgsendactionplanto="0", _windowTitle=cap.group(1) if cap else "")
-    action_url = html.unescape(form.group(1)).replace("../../", pre, 1)
-    url = f"{action_url}{suffix.group(1)}2&fgsendactionplanto=0&_whereautomation={where.group(1)}&saveIdentification=0"
-    r = await s.request("POST", url, form=body)
-    if r["status"] != 200:
-        raise SEError(f"execução recusada: HTTP {r['status']}")
+    out, body = await (_execute_ui if ui else _execute_api)(s, pre, record_key, task, act, values or {})
     after = []
     for i in range(10):  # o motor habilita a etapa seguinte de forma assíncrona (alguns segundos)
         await asyncio.sleep(2)
@@ -208,7 +310,8 @@ async def execute_step(s: Session, record_key: str, step: str | None = None, act
         if not any(x["code"] == st["code"] for x in after) and (after or i >= 4):
             break
     if any(x["code"] == st["code"] for x in after):
-        alert = re.search(r"alert\(['\"]([^'\"]{3,300})", r["body"])
-        raise SEError(f"a etapa '{st['name']}' continua habilitada; mensagem do SE: {alert.group(1) if alert else 'nenhuma'}")
-    return {"executed": st["name"], "action": action, "unknown_fields": missing,
+        alerts = [m for m in re.findall(r"alert\(['\"]([^'\"]{3,300})", body) if "com sucesso" not in m]
+        raise SEError(f"a etapa '{st['name']}' continua habilitada; mensagem do SE: "
+                      f"{' '.join(out.get('messages') or alerts) or 'nenhuma'}")
+    return {"executed": st["name"], "action": action, **out,
             "next_steps": [{"name": x["name"], "actions": [a["name"] for a in x["actions"]]} for x in after]}

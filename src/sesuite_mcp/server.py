@@ -75,7 +75,8 @@ async def se_export_process(identifier: str, save_to: str) -> str:
 
 @tool
 def se_build_process(template_procx: str, form_seform: str, identifier: str, name: str,
-                     steps: list[dict | str], save_to: str, description: str | None = None) -> str:
+                     steps: list[dict | str], save_to: str, description: str | None = None,
+                     security: dict | None = None) -> str:
     """Gera (sem importar) um processo no padrão visual dos processos do SE: raias verticais (uma por executor),
     etapas descendo nas raias, fluxos ortogonais, e "Cancelar"/retornos por pares de links (enviar/receber) com uma
     raia "Cancelamento" — sem linhas atravessando o diagrama (um fluxo que atravessaria uma etapa vira par de
@@ -103,10 +104,16 @@ def se_build_process(template_procx: str, form_seform: str, identifier: str, nam
     template_procx: processo exportado do próprio ambiente, usado como modelo.
     form_seform: formulário já criado no SE (o arquivo salvo por se_import_form).
     description: descrição do processo (aparece nos dados do processo no SE).
+    security: {"manager": {"team": "<equipe>"}, "owner": {"team": "<equipe>"}, "inherit_type": false,
+    "instances": "process" | "starter"} — gestor do workflow (acompanha, reatribui, cancela; padrão: a primeira
+    equipe executora), responsável pelo processo (altera a segurança), herdar a lista de segurança do tipo de
+    processo, e quem define a consulta das instâncias ("process": a lista do processo, como nos reais).
+    Quem pode INICIAR e quem VÊ não vão no arquivo do SE: herde do tipo de processo ou configure depois do import
+    (dados do processo > Segurança). Pergunte ao usuário antes de gerar.
     """
     norm = [{"name": st} if isinstance(st, str) else st for st in steps]
     doc = process_builder.build_process(procx.loads(_read(template_procx)), identifier, name, norm,
-                                        seform.loads(_read(form_seform)), description=description)
+                                        seform.loads(_read(form_seform)), description=description, security=security)
     Path(save_to).expanduser().write_bytes(procx.dumps(doc))
     return f"Processo {identifier} gerado em {save_to} com {len(steps)} etapa(s). Importe com se_import_process."
 
@@ -146,14 +153,19 @@ async def se_enabled_steps(record_key: str) -> list[dict]:
 
 @tool
 async def se_execute_step(record_key: str, step: str | None = None, action: str = "Avançar",
-                          values: dict[str, str | bool | int | float] | None = None) -> dict:
-    """Executa uma etapa habilitada da instância.
+                          values: dict[str, str | bool | int | float] | None = None, ui: bool = True) -> dict:
+    """Executa uma etapa habilitada da instância pela tela da tarefa (iframe invisível, sem abrir aba): as regras
+    do formulário rodam (carregar, alterar, salvar) e os obrigatórios são validados como no botão. Recusa do SE
+    vira erro com a mensagem (ex.: "O campo [Prazo] deve ser preenchido.") e nada é gravado; campo só leitura
+    na etapa também dá erro.
 
     values: campos do formulário da etapa, pelo rótulo exibido (ex.: {"Nome do solicitante": "Ana"}).
     Caixa de seleção: {"Urgente": true}; grupo de opções: o rótulo da opção escolhida, {"Avaria": true}.
-    Campos não informados mantêm o valor atual.
+    Campos não informados mantêm o valor atual. Devolve loaded (valores depois das regras de carregar),
+    unknown_fields, messages (avisos das regras) e next_steps. Não serve para etapa com contrassenha, escolha de
+    executor ou aprovação. ui=false: grava direto pela API, sem as regras do formulário.
     """
-    return await workflow.execute_step(session(), record_key, step, action, values)
+    return await workflow.execute_step(session(), record_key, step, action, values, ui)
 
 
 @tool
@@ -276,6 +288,23 @@ async def se_open_revision(kind: str, identifier: str, save_to: str | None = Non
         Path(save_to).expanduser().write_bytes(await api.export_form(s, form["oidrevisionform"], form["oidentity"]))
         out["saved"] = save_to
     return out
+
+
+@tool
+async def se_delete(kind: str, identifier: str, justification: str = "Excluído pelo sesuite-mcp") -> dict:
+    """EXCLUI de verdade, sem volta: kind "instance" (identifier = record_key da instância, ver se_my_tasks ou o
+    retorno de se_start_workflow; exige justificativa e a permissão de excluir instâncias), "process" (pelo
+    identificador; o SE recusa se ainda houver instâncias: exclua-as antes) ou "form" (pelo identificador; o SE
+    recusa se estiver em uso). Use para limpar artefatos de teste; para qualquer outra coisa, confirme com o
+    usuário o item exato antes de chamar."""
+    s = session()
+    if kind == "instance":
+        return await revision.delete_instance(s, identifier, justification)
+    if kind == "process":
+        return await revision.delete_process(s, identifier)
+    if kind == "form":
+        return await revision.delete_form(s, identifier)
+    raise ValueError('kind deve ser "instance", "process" ou "form"')
 
 
 @tool

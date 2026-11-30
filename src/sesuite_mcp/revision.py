@@ -10,7 +10,9 @@ import json
 import re
 from datetime import datetime
 
+from . import api
 from .api import SEError
+from .formats import procx
 from .browser import Session
 from .workflow import legacy_prefix, process_info
 
@@ -157,3 +159,50 @@ async def open_process_revision(s: Session, identifier: str) -> dict:
                                  "fgtype": "1", "visins": "1"})
     m = re.search(r"var cdrevision = '(\d+)'", page["body"])
     return {"process": identifier, "cdrevision": int(m.group(1)) if m else now["cdrevision"], "opened": True}
+
+
+async def delete_instance(s: Session, record_key: str, justification: str) -> dict:
+    """Exclui uma instância de workflow (Gestão de workflow > Excluir, com justificativa). Exige a permissão do SE."""
+    pre = await legacy_prefix(s)
+    page = (await s.request("POST", f"{pre}workflow/wf_management/management_justify_exclusion.php",
+                            form={"oids": str(record_key), "caption": "Gestão de workflow"}))["body"]
+    ident = re.search(r'name="processId"[^>]*value="([^"]*)"', page)
+    if not ident or not ident.group(1):
+        raise SEError(f"instância {record_key} não encontrada (ou sem permissão para excluir)")
+    await s.request("POST", f"{pre}workflow/wf_management/management_action.php?action=3"
+                            "&caption=Gest%C3%A3o+de+workflow&referrerback=",
+                    form={"oid": str(record_key), "justif": justification})
+    after = await s.request("GET", f"{pre}workflow/wf_cafe/main_frame.php?&idprocess={record_key}&cdprod=39&fgRestriction=1")
+    if ident.group(1) in after["body"]:
+        raise SEError(f"o SE não excluiu a instância {ident.group(1)} (sem permissão?)")
+    return {"deleted": ident.group(1), "record_key": str(record_key)}
+
+
+async def delete_process(s: Session, identifier: str) -> dict:
+    """Exclui o processo (todas as revisões). O SE recusa se o processo ainda tem instâncias."""
+    info = await process_info(s, identifier)
+    _, data = await api.export_process(s, info["cdactivity"])
+    gen = procx.processes(procx.loads(data))[0]["processData"]["pmactivity"].get("cdgenactivity")
+    r = await s.request("GET", f"{await legacy_prefix(s)}generic/gn_activity/1.0/genactivity_action.php?action=3"
+                               f"&cdactivity={info['cdactivity']}&cdgenactivity={gen}&fgtype=1"
+                               f"&cdrevision={info['cdrevision']}&classname=activity&cdprod=15")
+    try:
+        await process_info(s, identifier)
+    except SEError:
+        return {"deleted": identifier}
+    why = re.findall(r"alert\(['\"]([^'\"]{0,200})", r["body"])
+    raise SEError(f"o SE não excluiu o processo {identifier}: {' '.join(why) or 'veja se ainda há instâncias'}")
+
+
+async def delete_form(s: Session, idform: str) -> dict:
+    """Exclui o formulário. O SE recusa se ele ainda está em uso (ex.: por um processo)."""
+    form = await _form_row(s, idform)
+    rpc = f"{await legacy_prefix(s)}form/common/entity_action_rpc.php"
+    check = await s.request("POST", rpc, form={"action": "7", "oidForm": json.dumps([form["oidform"]])})
+    if check["body"].strip() != "SUCCESS":
+        raise SEError(f"o SE não permite excluir o formulário {idform}: {check['body'][:200]}")
+    r = await s.request("POST", rpc, form={"action": "3", "getFailCount": "1", "form": json.dumps(
+        [{"oid": form["oidrevisionform"], "oidForm": form["oidform"], "responsive": False}])})
+    if r["body"].strip() != "0":
+        raise SEError(f"o SE não excluiu o formulário {idform}: {r['body'][:200]}")
+    return {"deleted": form["idform"]}
