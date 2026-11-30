@@ -83,6 +83,16 @@ async def find_process(s: Session, identifier: str) -> dict | None:
 
 
 async def export_process(s: Session, cdproc: int | str) -> tuple[str, bytes]:
+    from .workflow import legacy_prefix  # workflow importa este módulo
+    # a tela do SE confere antes de exportar; sem isso o job da API só termina em ERROR, sem o motivo
+    chk = await s.request("GET", f"{await legacy_prefix(s)}pmapping/rest/ExportProcessCheck.php?cdProcess={cdproc}")
+    if chk["status"] != 200:
+        try:
+            why = json.loads(chk["body"]).get("message")
+        except (ValueError, AttributeError):
+            why = None
+        raise SEError(f"export do processo {cdproc} recusado: {why or 'HTTP ' + str(chk['status'])} (a lista 'process' "
+                      "da segurança precisa dar ao usuário o controle 'salvar_localmente')")
     base = f"{READ}/v1/process/export"
     job = _json(await s.request("GET", f"{base}/{cdproc}"), "export de processo")
     st = await _poll(s, f"{base}/{job['oid']}/status", "export de processo")
