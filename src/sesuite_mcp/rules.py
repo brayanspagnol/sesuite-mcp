@@ -1,14 +1,13 @@
 """Regras de formulário (fórmulas do SE): geradas a partir de uma descrição declarativa ou escritas à mão,
 compiladas e salvas pelo próprio editor do SE Suite.
 
-O editor roda no navegador do MCP: o texto da regra é compilado pelo compilador do SE (o mesmo da tela) e
-salvo pela função de salvar da página, que ainda passa pelo compilador do servidor. Assim a regra fica
-idêntica à criada à mão, inclusive a tradução de identificadores de campo para os códigos internos.
+O texto da regra é enviado ao compilador do servidor do SE e gravado pelas mesmas requisições do botão Salvar
+do editor. Assim a regra fica idêntica à criada à mão, inclusive a tradução de identificadores de campo para os
+códigos internos.
 
 Cada evento (ao carregar, ao salvar, ao alterar um campo, clique em um botão) guarda uma única fórmula; por
 isso as regras declarativas do mesmo evento são juntadas em uma fórmula só.
 """
-import asyncio
 import json
 import re
 import urllib.parse as up
@@ -36,14 +35,28 @@ SOURCES = {  # valores do contexto do workflow; o compilador do servidor só ace
 }
 OPTION_NAMES = {"ATIVIDADE": ("Identificador", "Nome"), "USUARIOLOGADO": ("Login", "Matrícula", "Nome", "Código"),
                 "INICIADOR": ("Login", "Matrícula", "Nome"), "SOLICITANTE": ("Login", "Matrícula", "Nome")}
-THEME_CSS = (  # aparência dos formulários grandes do SE (legendas e botões azuis); sem aspas simples, vai num texto
-    "<style>fieldset{border:1px solid #c8d4e0!important;border-radius:6px}"
-    "legend{color:#1f4e79!important;font-weight:bold!important;font-size:13px!important}"
-    ".divlabel{color:#1f4e79}"
+THEME_CSS = (  # tema dos formulários gerados (ids do form_builder); sem aspas simples e sem quebra de linha, vai num texto
+    "<style>fieldset{border:1px solid #d3dde7!important;border-radius:8px;box-shadow:0 1px 3px rgba(16,42,67,.08)}"
+    "legend{color:#1f4e79!important;font-weight:bold!important;font-size:12px!important;padding:0 6px}"
+    "legend[id^=fieldset_legend_sec]{background:#1f4e79;color:#fff!important;font-size:11px!important;"
+    "padding:3px 12px;border-radius:4px;text-transform:uppercase;letter-spacing:.6px}"
+    "#fieldset_legend_secCabecalho,#fieldset_legend_secDadosCabecalho{display:none}"
+    "#div_secCabecalho fieldset{border-top:4px solid #1f4e79!important}"
+    "#div_secDadosCabecalho fieldset{background:#f5f8fb;box-shadow:none}"
+    "#div_lblTitulo{color:#102a43!important;font-weight:600}"
+    ".divlabel,label.default span{color:#334e68}"
+    "input.default,textarea.default{border:1px solid #bccad6!important;border-radius:4px!important}"
+    "input[readonly],textarea[readonly],input:disabled,textarea:disabled{background:#eef2f6!important;"
+    "color:#243b53!important;border-color:#d9e2ec!important}"
+    "#div_status input{background:#e3effb!important;color:#1f4e79!important;font-weight:bold;text-align:center;"
+    "border:1px solid #9fc3e7!important;border-radius:12px!important}"
+    "input:focus,textarea:focus,select:focus{border-color:#1f6fb2!important;box-shadow:0 0 0 3px rgba(31,111,178,.18);"
+    "outline:none}"
     "button:not(.defaultZoom){background:#1f6fb2!important;color:#fff!important;border:1px solid #185a91!important;"
-    "border-radius:4px!important;font-weight:bold;cursor:pointer}"
+    "border-radius:4px!important;font-weight:bold;cursor:pointer;box-shadow:0 1px 2px rgba(16,42,67,.2)}"
+    "button:not(.defaultZoom) nobr{color:#fff}"
     "button:not(.defaultZoom):hover{background:#2a82cf!important}"
-    "input:focus,textarea:focus,select:focus{border-color:#1f6fb2!important;outline:none}</style>")
+    "button:disabled{opacity:.5;cursor:default}</style>")
 CODES = json.loads((Path(__file__).parent / "data" / "formula_codes.json").read_text())
 
 
@@ -56,7 +69,7 @@ def _items(doc: dict) -> tuple[str, list[dict]]:
     return F["entityList"][F["oidentity"]]["idname"], [
         {"oid": oid, "type": it["fgtype"], "label": it.get("nmlabel"), "id": it.get("idstruct"),
          "column": cols.get(it.get("oidattributemodel") or ""), "value": it.get("nmvalue"),
-         "attr_label": names.get(it.get("oidattributemodel") or ""),
+         "attr_label": names.get(it.get("oidattributemodel") or ""), "readonly": it.get("fgenabled") == "2",
          # lista: relacionamento com a tabela-lista e a coluna exibida (lidos com VALORLISTA)
          "ref": refs.get(it.get("oidreference") or ""), "refcol": cols.get(it.get("oidattmodeltoview") or "")}
         for oid, it in F["itemList"].items()]
@@ -90,6 +103,12 @@ def _lit(value) -> str:
     if "\n" in s or ("'" in s and '"' in s):
         raise ValueError(f"valor não suportado numa regra (quebra de linha ou aspas simples e duplas): {s!r}")
     return f'"{s}"' if "'" in s else f"'{s}'"
+
+
+def _acao(ops: dict, fill_cols=(), fill_vals=()) -> str:
+    """ACAO(habilitar; desabilitar; obrigatório; opcional; exibir; ocultar; limpar; recarregar; preencher; valores)."""
+    args = [f"'{','.join(dict.fromkeys(ops.get(op, [])))}'" for op in FIELD_OPS] + ["''", f"'{','.join(fill_cols)}'"]
+    return f"x = ACAO({';'.join([*args, *fill_vals])})"
 
 
 class _Formula:
@@ -129,10 +148,24 @@ class _Formula:
         if isinstance(v, dict):
             if "field" in v:
                 return self.read(v["field"])
+            if v.get("from") == "agora":
+                return self.now()
             if v.get("from") in SOURCES:
                 return self.var(("ctx", v["from"]), SOURCES[v["from"]], "p")
-            raise ValueError(f"valor inválido {v}: use texto, {{'field': campo}} ou {{'from': um de {sorted(SOURCES)}}}")
+            raise ValueError(f"valor inválido {v}: use texto, {{'field': campo}} ou {{'from': um de {sorted([*SOURCES, 'agora'])}}}")
         return self.var(("lit", str(v)), _lit(v), "p")
+
+    def now(self) -> str:
+        """Data e hora atuais em texto ('DD/MM/AAAA hh:mm:ss'), como os formulários reais montam: HOJE() é uma data
+        (serve para campo de data, não para texto) e funções não aninham, então dia, mês e ano vão por variáveis."""
+        if ("ctx", "agora") not in self.vars:
+            d = self.var(("ctx", "hoje"), SOURCES["hoje"], "p")
+            day, month, year = (self.var((fn, d), f"{fn}({d})", "p") for fn in ("DIA", "MES", "ANO"))
+            for v in (day, month):  # dois dígitos
+                self.pre += [f"SE({v} < 10)", f"     {v} = '0' + {v}", "SENAO", "     x = 0", "FIM"]
+            hour = self.var(("ctx", "hora"), "HORASERVIDOR()", "p")
+            self.var(("ctx", "agora"), f"{day} + '/' + {month} + '/' + {year} + ' ' + {hour}", "p")
+        return self.vars[("ctx", "agora")]
 
     def cond(self, c: dict) -> str:
         if not isinstance(c, dict) or not c:
@@ -160,10 +193,24 @@ class _Formula:
             return f"({v} = NULO OU {v} = '')" if c["empty"] else f"({v} <> NULO E {v} <> '')"
         if "checked" in c:
             return f"{v} = 'true'" if c["checked"] else f"{v} <> 'true'"
-        raise ValueError(f"condição do campo '{c['field']}' sem operador (equals, not_equals, in, not_in, empty, checked)")
+        if "before" in c or "after" in c:  # datas: ANTES/DEPOIS(a;b) devolvem VERDADEIRO ou FALSO
+            other = c["before"] if "before" in c else c["after"]
+            if other != "hoje" and not (isinstance(other, dict) and "field" in other):
+                raise ValueError(f"'before'/'after' comparam com \"hoje\" ou {{'field': campo de data}}: {c}")
+            fn = "ANTES" if "before" in c else "DEPOIS"
+            o = self.value({"from": "hoje"} if other == "hoje" else other)
+            return f"({v} <> '' E {self.var((fn, v, o), f'{fn}({v};{o})', 'p')} = VERDADEIRO)"
+        if "gt" in c or "lt" in c:  # números: o campo vem como texto
+            lim = c["gt"] if "gt" in c else c["lt"]
+            if isinstance(lim, bool) or not isinstance(lim, (int, float)):
+                raise ValueError(f"'gt'/'lt' comparam com um número: {c}")
+            n = self.var(("num", v), f"TEXTOPARANUMERO({v})", "p")
+            return f"({v} <> '' E {n} {'>' if 'gt' in c else '<'} {lim})"
+        raise ValueError(f"condição do campo '{c['field']}' sem operador "
+                         "(equals, not_equals, in, not_in, empty, checked, before, after, gt, lt)")
 
     def actions(self, a: dict) -> list[str]:
-        unknown = set(a) - {*FIELD_OPS, "fill", "text", "alert", "run", "theme"}
+        unknown = set(a) - {*FIELD_OPS, "fill", "fill_once", "append", "text", "alert", "run", "theme"}
         if unknown:
             raise ValueError(f"ação desconhecida: {sorted(unknown)}")
         cols = {op: [] for op in FIELD_OPS}
@@ -184,20 +231,19 @@ class _Formula:
                     graphics.setdefault(it["id"], set()).add(GRAPHIC_OPS[op])
                 else:
                     raise ValueError(f"'{name}' não aceita '{op}' (seções e botões precisam de identificador)")
-        fill_cols, fill_vals = [], []
-        for name, v in (a.get("fill") or {}).items():
-            if _find(self.items, name)["ref"]:
-                raise ValueError(f"'{name}' é uma lista: o valor vem da tabela-lista e não é preenchido por regra")
-            fill_cols.append(self.column(name))
-            v = self.option(name, v) if isinstance(v, str) else v
-            fill_vals.append(self.value(v))
-        if any(cols.values()) or fill_cols:
-            args = [f"'{','.join(dict.fromkeys(cols[op]))}'" for op in FIELD_OPS] + ["''", f"'{','.join(fill_cols)}'"]
-            lines.append(f"x = ACAO({';'.join(args + fill_vals)})")
+        # seções antes dos campos: o campo citado vale mais que a seção dele (ex.: seção bloqueada, campo liberado)
         for gid, ops in groups.items():
             lines.append(f"x = ACAOGRUPO('{gid}';'{','.join(sorted(ops, key=list(GROUP_OPS.values()).index))}';'')")
         for gid, ops in graphics.items():
             lines.append(f"x = ACAOITEMGRAFICO('{gid}';'{','.join(sorted(ops, key=list(GROUP_OPS.values()).index))}';'')")
+        fill_cols, fill_vals = self.fills(a.get("fill") or {})
+        if any(cols.values()) or fill_cols:
+            lines.append(_acao(cols, fill_cols, fill_vals))
+        for name, v in (a.get("fill_once") or {}).items():  # só se vazio: não sobrescreve o que já foi gravado
+            fc, fv = self.fills({name: v})
+            lines += [f"SE({self.cond({'field': name, 'empty': True})})", "     " + _acao({}, fc, fv), "SENAO", "     x = 0", "FIM"]
+        for name, parts in (a.get("append") or {}).items():
+            lines += self.append(name, parts)
         for name, v in (a.get("text") or {}).items():
             it = _find(self.items, name)
             if not it["id"]:
@@ -217,7 +263,61 @@ class _Formula:
             lines.append(f"x = EXECUTESCRIPT('{it['id']}';'Clique')")  # o compilador do servidor quer o nome do evento
         return lines
 
+    def fills(self, mapping: dict) -> tuple[list[str], list[str]]:
+        """Colunas e variáveis de valor de um preenchimento {"Campo": valor}."""
+        cols, vals = [], []
+        for name, v in mapping.items():
+            if _find(self.items, name)["ref"]:
+                raise ValueError(f"'{name}' é uma lista: o valor vem da tabela-lista e não é preenchido por regra")
+            cols.append(self.column(name))
+            vals.append(self.value(self.option(name, v) if isinstance(v, str) else v))
+        return cols, vals
+
+    def append(self, name: str, parts) -> list[str]:
+        """Acrescenta uma linha ao fim de um texto longo (histórico): partes ligadas com + e quebra de linha '\\n',
+        como nos formulários reais."""
+        if _find(self.items, name)["ref"]:
+            raise ValueError(f"'{name}' é uma lista: não recebe texto")
+        expr = " + ".join(_lit(p) if isinstance(p, (str, int, float)) else self.value(p)
+                          for p in (parts if isinstance(parts, list) else [parts]))
+        cur, col = self.read(name), self.column(name)
+        new = self.var(("append", col, len(self.vars)), "''", "p")  # criada antes do SE, como o SE exige
+        return [f"SE({self.cond({'field': name, 'empty': True})})", f"     {new} = {expr}", "SENAO",
+                f"     {new} = {cur} + '\\n' + {expr}", "FIM", _acao({}, [col], [new])]
+
+    def matrix(self, rule: dict):
+        """Matriz por etapa, como a regra de carregar dos formulários reais: o que a etapa edita fica habilitado,
+        o das etapas anteriores só leitura e o das seguintes oculto; campos só leitura no formulário continuam."""
+        stages, ro, hide = rule["stages"], rule.get("readonly_others", True), rule.get("hide_future", True)
+        if not isinstance(stages, dict) or not stages:
+            raise ValueError('\'stages\' deve ser {"Etapa": {"edit": [...], "require": [...]}, ...} na ordem do processo')
+        if set(rule) - {"on", "stages", "readonly_others", "hide_future"}:
+            raise ValueError(f"a matriz aceita 'stages', 'readonly_others' e 'hide_future': {sorted(rule)}")
+        listed = lambda v: [v] if isinstance(v, str) else list(v or [])
+        key = lambda n: (lambda it: it["column"] or it["ref"] or it["id"] or n)(_find(self.items, n))
+        first = {}  # alvo -> primeira etapa que o edita (a ordem das etapas é a do processo)
+        for i, (step, cfg) in enumerate(stages.items()):
+            if not isinstance(cfg, dict) or set(cfg) - {"edit", "require"}:
+                raise ValueError(f"etapa '{step}' da matriz aceita 'edit' e 'require': {cfg}")
+            for n in listed(cfg.get("edit")):
+                first.setdefault(key(n), i)
+        if ro:  # base: tudo só leitura (vale também fora das etapas da matriz, ex.: consulta depois do fim)
+            self.add({"then": {"disable": list(first)}})
+        for i, (step, cfg) in enumerate(stages.items()):
+            own = [key(n) for n in listed(cfg.get("edit"))]
+            past = [n for n, j in first.items() if j < i and n not in own]
+            future = [n for n, j in first.items() if j > i and n not in own]
+            a = {"enable": own, "require": listed(cfg.get("require")), "optional": past + future if ro else []}
+            if hide:
+                a.update(show=own + past, hide=future)
+            self.add({"when": {"step": step}, "then": {k: v for k, v in a.items() if v}})
+        locked = list(dict.fromkeys(i["column"] for i in self.items if i["readonly"] and i["column"]))
+        if locked:  # habilitar a seção libera tudo nela, inclusive os campos preenchidos por regra
+            self.add({"then": {"disable": locked}})
+
     def add(self, rule: dict):
+        if "stages" in rule:
+            return self.matrix(rule)
         then = self.actions(rule.get("then") or {})
         if not then:
             raise ValueError(f"regra sem ação em 'then': {rule}")
@@ -234,11 +334,14 @@ class _Formula:
 
 def build_rules(doc: dict, rules: list[dict]) -> list[dict]:
     """Regras declarativas -> uma fórmula por evento/item: [{"event", "field", "item", "source"}].
-    "alterar" num grupo de opções vira a mesma fórmula no clique de cada opção."""
+    "alterar" num grupo de opções vira a mesma fórmula no clique de cada opção.
+    A matriz por etapa ({"stages": ...}) entra no "carregar", na posição em que aparece na lista."""
     table, items = _items(doc)
     groups: dict[tuple, tuple[_Formula, list[dict]]] = {}
     for r in rules:
-        event = r.get("on")
+        event = r.get("on", "carregar" if "stages" in r else None)
+        if "stages" in r and event != "carregar":
+            raise ValueError(f"a matriz por etapa ('stages') vale só no 'carregar': {r}")
         if event not in EVENTS:
             raise ValueError(f"'on' deve ser um de {sorted(EVENTS)}: {r}")
         field = r.get("field") if event in ("alterar", "clique") else None
@@ -330,35 +433,22 @@ async def save_rule(s: Session, form_doc: dict, event: str, source: str, field: 
     q = {"cdprod": "49", "cdformula": cdformula, "oidstructform": item or "", "oidrevisionform": rev,
          "classname": "formeditor", "idfield": str(code), "cdfield": f"{code},{cdformula},{event_oid},{item or ''},{rev}",
          "view": "2"}
-    url = f"{s.base_url}{await legacy_prefix(s)}generic/gn_editor/1.0/editor_data.php?&{up.urlencode(q)}"
-
-    page = await s._ctx.new_page()
-    dialogs = []
-    page.on("dialog", lambda d: (dialogs.append(d.message), asyncio.ensure_future(d.accept())))  # alert travaria a página
-    try:
-        await page.goto(url, wait_until="domcontentloaded")  # a tela do editor pode nunca disparar "load"
-        await page.wait_for_function("() => window.frames[0] && window.frames[0].seEditor && window.frames[0].seEditor.getCompiler()", timeout=30000)
-        await page.evaluate("src => { window.frames[0].document.getElementById('preEditor_tx').value = src }", source)
-        # salvar pela própria função do editor: ela chama o compilador do servidor e, se aprovar, grava e
-        # recarrega o editor com cdformula=<número>; se reprovar, mostra a mensagem num modal (seAlert)
-        save = """() => { const msgs = [];
-            const cap = (m, t, cb) => { msgs.push(String(m)); if (typeof cb === 'function') cb(); };
-            for (const w of [window, window.frames[0]]) { w.seAlert = cap; w.alert = cap; }
-            const f = window.frames[0];
-            f.counterSignParams = typeof getURLParamsToCounterSign === 'function' ? getURLParamsToCounterSign() : '';
-            return f.saveForm(2, 2) ? '' : (msgs.join(' ') || 'o editor recusou a gravação'); }"""
-        async with page.expect_response(lambda r: "editor_data.php" in r.url and re.search(r"cdformula=\d+", r.url),
-                                        timeout=30000) as reloaded:
-            refused = await page.evaluate(save)
-            if refused:
-                raise SEError("compilador do SE: " + " ".join([refused, *dialogs]).replace("\n", " "))
-        cd = re.search(r"cdformula=(\d+)", (await reloaded.value).url).group(1)
-        # fechar no meio do recarregamento deixa a aba presa: espera o editor voltar
-        await page.wait_for_function(f"() => location.href.includes('cdformula={cd}') && window.frames[0] && "
-                                     "window.frames[0].seEditor && window.frames[0].seEditor.getCompiler()", timeout=30000)
-        return {"event": event, "field": field, "cdformula": cd, "replaced": bool(existing)}
-    finally:
-        try:
-            await asyncio.wait_for(page.close(), 10)
-        except Exception:  # página presa não pode segurar a ferramenta
-            pass
+    pre = f"{await legacy_prefix(s)}generic/gn_editor/1.0/"
+    # o mesmo que o botão Salvar do editor (saveForm): compilador do servidor, depois a gravação da fórmula
+    page = (await s.request("GET", f"{pre}editor_frame.php?{up.urlencode(q)}"))["body"]
+    form, action = re.search(r'<form id="f" name="f" action="([^"]+)"', page), re.search(r'var action = "(\d+)"', page)
+    if not (form and action):
+        raise SEError("o editor de fórmulas não abriu (permissão ou formulário fora de revisão?)")
+    r = await s.request("POST", f"{await legacy_prefix(s)}form/efms_formula_compiler/form_formula_compiler.php?" + up.urlencode(
+        {"action": action.group(1), "oidrevisionform": rev, "oidentityform": ent, "showcomp": "2", "fieldkeys": q["cdfield"]}),
+        form={"formula": source})
+    parts = r["body"].split("$#$")  # sucesso: 5 partes; recusa: mensagem e "Linha - N"
+    if len(parts) != 5:
+        raise SEError("compilador do SE: " + (" ".join(parts[:2]).strip() or f"resposta vazia (HTTP {r['status']})").replace("\n", " "))
+    saved = await s.request("POST", f"{pre}{form.group(1)}&editorview=horizontal&type=2",
+                            form={"txformula": parts[2], "txcompiled": parts[1], "debugFunctions": ""})
+    cd = re.search(r"&cdformula=(\d+)&'", saved["body"])  # a resposta recarrega o editor com a fórmula nova
+    if saved["status"] != 200 or not cd:
+        alert = re.search(r"alert\(['\"]([^'\"]{3,300})", saved["body"])
+        raise SEError(f"o SE não gravou a fórmula: {alert.group(1) if alert else 'HTTP ' + str(saved['status'])}")
+    return {"event": event, "field": field, "cdformula": cd.group(1), "replaced": bool(existing)}

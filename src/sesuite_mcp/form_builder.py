@@ -19,7 +19,7 @@ from .formats import seform
 KINDS = {"text": (seform.TEXT, "1"), "number": (seform.TEXT, "3"), "textarea": (seform.TEXTAREA, "2"),
          "date": (seform.DATE, "6"), "hour": ("15", "5"), "checkbox": (seform.CHECKBOX, "7")}
 DERIVED = {seform.CHECKBOX: (seform.TEXT, "1"), "15": (seform.TEXT, "1")}  # tipo ausente no modelo -> de onde clonar
-IDENT = re.compile(r"^[a-z][a-z0-9_]{0,29}$")
+IDENT = re.compile(r"^[a-z][a-z0-9_]{0,15}$")  # coluna com mais de 16 caracteres o import descarta sem erro
 SECTION_ID = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,39}$")
 
 
@@ -41,10 +41,16 @@ def build_form(template: dict, idform: str, name: str, table: str, sections: lis
     sections: [{"title": "Solicitação", "id": "secSolicitacao", "fields": [...]}]. Campos:
       {"id": "nome", "label": "Nome", "type": "text", "required": true, "size": "m"}
       tipos: text, number, textarea (height), date, hour, checkbox, radio (options), button,
-      note (texto de instrução: "text"), group (subgrupo com "title" e "fields", lado a lado conforme "size").
+      note (texto de instrução: "text"; "font" 10-36 para título de bloco), group (subgrupo com "title" e
+      "fields", lado a lado conforme "size").
       size: xs, s, m, l, xl, full ou 1-12 colunas (padrão por tipo); "newline": true começa nova linha;
       "hidden": true leva o campo para a área auxiliar oculta (campos de apoio das regras).
-    header_fields: campos pequenos no quadro à direita do cabeçalho (ex.: número, data de abertura).
+      "readonly": true (caixa bloqueada, preenchida por regra); "help": dica do campo (ícone ao lado);
+      "default": valor inicial (texto, texto longo, número, caixa de seleção, ou o texto de uma opção);
+      "decimals": casas decimais de um número (1-6); "options_columns": opções em N colunas.
+    header_fields: campos pequenos no quadro à direita do cabeçalho (ex.: número, data de abertura, status);
+      com mais de 2, ficam em pares e o último sozinho ocupa a largura do quadro. O campo com id "status"
+      ganha o visual de selo no tema.
     O "id" da seção ou do grupo é o que as regras usam para exibir/ocultar o bloco inteiro.
     table: identificador da tabela nova (minúsculas, sem espaço)."""
     if not IDENT.match(table):
@@ -84,16 +90,42 @@ def build_form(template: dict, idform: str, name: str, table: str, sections: lis
 
     def unique(ident: str, what: str, pattern=IDENT):
         if not ident or not pattern.match(ident) or ident in seen:
-            raise ValueError(f"identificador de {what} inválido ou repetido: {ident}")
+            raise ValueError(f"identificador de {what} inválido ou repetido: {ident} (campo: minúsculas, números e _,"
+                             " até 16 caracteres, começando por letra)")
         seen.add(ident)
 
     def attribute(f: dict, attr_type: str, src_attr: str) -> dict:
         a = copy.deepcopy(attrs_tpl[src_attr])
         a.update(fgtypeattribute=attr_type, oid=secrets.token_hex(16), oidattrmodel=secrets.token_hex(16), idname=f["id"],
-                 nmlabel=f["label"], cdtranslation=None, cdtranslationhelp=None,
+                 nmlabel=f["label"], cdtranslation=None, cdtranslationhelp=None, dshelp=f.get("help") or "",
                  oidefaultvalue=secrets.token_hex(16) if a.get("oidefaultvalue") else None)
+        for k, v in (("dsdata", ""), ("bndefaultvalue", None), ("fgdefaultvalue", "0")):  # sem herdar padrão do modelo
+            if k in a:
+                a[k] = v
+        if attr_type == "4":  # decimal: campos do tipo como nos formulários reais
+            a.update(vldefaltvalue=None, vlmaxvalue=None, vlminvalue=None, qtdatalength=str(f["decimals"]))
         attrs[a["oidattrmodel"]] = a
         return a
+
+    def default(f: dict, kind: str, a: dict):
+        """Valor inicial gravado no atributo (o SE preenche ao abrir o formulário)."""
+        v = f.get("default")
+        if v is None:
+            return
+        if kind in ("text", "textarea"):
+            a["dsdata"] = str(v)
+        elif kind == "checkbox":
+            a["fgdefaultvalue"] = "1" if v else "0"
+        elif kind == "radio":
+            if v not in f["options"]:
+                raise ValueError(f"valor padrão de '{f['label']}' tem de ser uma das opções: {f['options']}")
+            a["bndefaultvalue"] = str(f["options"].index(v) + 1)
+        elif kind == "number" and a["fgtypeattribute"] == "4":
+            a["vldefaltvalue"] = f"{float(v):.12f}"
+        elif kind == "number":
+            a["bndefaultvalue"] = str(int(v))
+        else:
+            raise ValueError(f"valor padrão não suportado em '{kind}' ({f['label']}): preencha por regra ao carregar")
 
     def panel(title: str | None, ident: str) -> dict:
         return _new(items_tpl[seform.PANEL], nmlabel=title, idstruct=ident)
@@ -104,7 +136,11 @@ def build_form(template: dict, idform: str, name: str, table: str, sections: lis
         if kind == "note":
             if f.get("id"):
                 unique(f["id"], "nota", SECTION_ID)
-            return layout.Node("note", [_new(items_tpl[seform.LABEL], nmlabel=f["text"], idstruct=f.get("id"))], **common)
+            font = f.get("font")
+            if font is not None and not 10 <= font <= 36:
+                raise ValueError(f"fonte da nota entre 10 e 36: {font}")
+            return layout.Node("note", [_new(items_tpl[seform.LABEL], nmlabel=f["text"], idstruct=f.get("id"))],
+                               font=font, **common)
         if kind == "group":
             gid = f.get("id") or "grp" + _slug(f.get("title") or "Grupo")
             unique(gid, "grupo", SECTION_ID)
@@ -112,35 +148,48 @@ def build_form(template: dict, idform: str, name: str, table: str, sections: lis
         if kind not in (*KINDS, "button", "radio"):
             raise ValueError(f"tipo de campo '{kind}' não suportado; use {sorted([*KINDS, 'button', 'radio', 'note', 'group'])}")
         unique(f.get("id"), "campo")
-        req = "1" if f.get("required") else "2"
+        # só leitura: o SE desenha a caixa bloqueada (fgenabled 2, como os campos calculados dos formulários reais)
+        flags = {"fgrequired": "1" if f.get("required") else "2", "fgenabled": "2" if f.get("readonly") else "1"}
         if kind == "button":  # botão não tem coluna; é o título clonado com outro tipo
             return layout.Node("button", [_new(items_tpl[seform.LABEL], fgtype=seform.BUTTON, nmlabel=f["label"], idstruct=f["id"])], **common)
         if kind == "radio":  # grupo: um atributo numérico, um item por opção com o valor 1..n
             opts = f.get("options") or []
             if len(opts) < 2:
                 raise ValueError(f"opções '{f['label']}': informe ao menos 2 em 'options'")
+            cols = f.get("options_columns")
+            if cols is not None and not (isinstance(cols, int) and 1 <= cols <= len(opts)):
+                raise ValueError(f"options_columns de '{f['label']}': de 1 a {len(opts)}")
             a = attribute(f, "3", "3" if "3" in attrs_tpl else "1")
+            default(f, kind, a)
             cap = _new(items_tpl[seform.LABEL], nmlabel=f["label"])
             radios = [_new(items_tpl[seform.TEXT], fgtype=seform.RADIO, nmlabel=opt, idstruct=f"{f['id']}{i}", nmvalue=str(i),
-                           oidattributemodel=a["oidattrmodel"], fgrequired=req) for i, opt in enumerate(opts, 1)]
-            return layout.Node("radio", [cap, *radios], **common)
+                           oidattributemodel=a["oidattrmodel"], **flags) for i, opt in enumerate(opts, 1)]
+            return layout.Node("radio", [cap, *radios], columns=cols, **common)
         item_type, attr_type = KINDS[kind]
+        if f.get("decimals") is not None:
+            if kind != "number" or not (isinstance(f["decimals"], int) and 1 <= f["decimals"] <= 6):
+                raise ValueError(f"decimals de '{f['label']}': só em número, de 1 a 6")
+            attr_type = "4"
         src_item, src_attr = (item_type, attr_type) if item_type in items_tpl and attr_type in attrs_tpl \
             else DERIVED.get(item_type, (item_type, attr_type))
-        if item_type == seform.TEXT and src_attr not in attrs_tpl:
-            src_attr = "1"
+        if item_type == seform.TEXT and src_attr not in attrs_tpl:  # decimal sai do número inteiro, se houver
+            src_attr = "3" if attr_type == "4" and "3" in attrs_tpl else "1"
         if src_attr not in attrs_tpl or src_item not in items_tpl:
             raise ValueError(f"o formulário-modelo não tem um campo do tipo '{kind}'")
         a = attribute(f, attr_type, src_attr)
+        default(f, kind, a)
         it = _new(items_tpl[src_item], fgtype=item_type, nmlabel=f["label"], idstruct=f["id"],
-                  oidattributemodel=a["oidattrmodel"], fgrequired=req)
+                  oidattributemodel=a["oidattrmodel"], **flags)
         return layout.Node(kind, [it], height=f.get("height"), **common)
 
-    header = {"panel": panel(None, "secCabecalho"), "title": _new(items_tpl[seform.LABEL], nmlabel=name),
+    # o tema visual (THEME_CSS) estiliza o cabeçalho, o quadro e o título por estes identificadores
+    header = {"panel": panel(None, "secCabecalho"), "title": _new(items_tpl[seform.LABEL], nmlabel=name, idstruct="lblTitulo"),
               "image": _new(logo, nmlabel="Logo") if logo else None, "fields": []}
     unique("secCabecalho", "seção", SECTION_ID)
+    unique("lblTitulo", "título", SECTION_ID)
     if header_fields:
         header["box"] = panel(None, "secDadosCabecalho")
+        unique("secDadosCabecalho", "seção", SECTION_ID)
         for f in header_fields:
             n = node(f)
             if n.kind not in ("text", "number", "date", "hour"):

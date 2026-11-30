@@ -65,7 +65,9 @@ flowchart LR
 
 - O MCP abre uma janela própria do navegador e você faz login nela uma vez. A sessão fica salva no perfil
   do MCP e é mantida ativa enquanto ele estiver aberto.
-- Toda chamada ao SE Suite roda dentro dessa página, com a sua permissão de usuário.
+- Toda chamada ao SE Suite roda dentro dessa página, com a sua permissão de usuário. O MCP trabalha numa janela
+  só: nenhuma aba ou janela extra abre ou pisca (requisições HTTP; o designer e a liberação de formulário usam a
+  tela do SE num iframe invisível), e a janela pode ficar em segundo plano.
 - Formulários e processos são gerados nos formatos nativos de export do SE Suite (`.seform` e `.procx`), a
   partir de um **modelo exportado do seu próprio ambiente**, porque ele carrega configurações que variam de
   empresa para empresa (categoria de tabela, tipo de processo, calendário, situações).
@@ -224,16 +226,16 @@ Feito:
 - [x] Liberação de revisão, início de workflow e execução de etapas
 - [x] Revisões: abrir, alterar campos, layout e regras de formulário existente, e liberar
 - [x] Documentação em Markdown e guia do agente (skill, prompt e recursos MCP)
-
-Em andamento (validado com um Kanban de demandas completo como caso de teste):
-
-- [ ] Padrão visual único para formulários: cabeçalho com status, campos só leitura, tema revisado
-- [ ] Processos completos: prazo e instruções por etapa, rótulos nos fluxos, raia do responsável
-- [ ] Regras por etapa em uma matriz (o que cada etapa edita, vê e exige), preencher uma vez, histórico
-  de movimentações e validações com alerta
+- [x] Padrão visual único para formulários: cabeçalho com status, campos só leitura, tema revisado
+- [x] Processos completos: prazo e instruções por etapa, rótulos nos fluxos, raia do responsável
+- [x] Regras por etapa em uma matriz (o que cada etapa edita, vê e exige), preencher uma vez, histórico de
+  movimentações e validações com alerta
+- [x] Uma janela só: nenhuma ferramenta abre aba ou janela extra
+- [x] Exemplo completo testado no SE: Kanban de demandas ([examples/kanban](examples/kanban))
 
 Próximos:
 
+- [ ] Executar etapa rodando as regras do formulário (hoje `se_execute_step` grava pela API, sem as regras)
 - [ ] Notificações por etapa
 - [ ] Listas e grades ligadas a outra tabela em formulários gerados (hoje: grupo de opções)
 - [ ] Alterar formulário real sem refazer o layout (incluir, renomear e tirar campos no próprio export)

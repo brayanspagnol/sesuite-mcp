@@ -100,42 +100,43 @@ async def open_form_revision(s: Session, idform: str) -> dict:
     return {**new, "opened": True}
 
 
-async def release_form(s: Session, idform: str) -> dict:
-    """Libera a revisão aberta do formulário (o mesmo que 'Aceitar revisão' > Confirmar na tela)."""
+async def release_form(s: Session, idform: str, name: str | None = None) -> dict:
+    """Libera a revisão aberta do formulário (o mesmo que 'Aceitar revisão' > Confirmar na tela).
+
+    name: novo nome do formulário, gravado junto com a liberação (o import na revisão não muda o nome)."""
     form = await find_form(s, idform)
     if not form["editing"]:
         raise SEError(f"o formulário {idform} não tem revisão em edição para liberar")
-    page = await s._ctx.new_page()
-    page.on("dialog", lambda d: asyncio.ensure_future(d.accept()))
-    try:
-        await page.goto(f"{s.base_url}{await legacy_prefix(s)}form/efms_form_ribbon/form_main_frame.php?action=2"
-                        f"&oidrevisionform={form['oidrevisionform']}&fgresponsiveform=0&cdprod=49",
-                        wait_until="domcontentloaded")
-        info = _rev_info(await page.content())
-        if not info or "approv" not in info:
-            raise SEError(f"o formulário {idform} não tem revisão aberta para liberar")
+    info = form["_rev"]
+    async with s.legacy_frame(f"{await legacy_prefix(s)}form/efms_form_ribbon/form_main_frame.php?action=2"
+                              f"&oidrevisionform={form['oidrevisionform']}&fgresponsiveform=0&cdprod=49") as (page, msgs):
         await page.wait_for_function("() => { try { return typeof saveAndExecuteRevision === 'function' &&"
                                      " typeof content_geral.frame_dataOverall.checkReqFields === 'function' &&"
                                      " typeof document.querySelector('#revisionFrame').contentWindow.tk109186 === 'string'"
                                      " } catch (e) { return false } }",
-                                     timeout=30000)
+                                     polling=500, timeout=30000)  # raf para com a janela minimizada
         await page.wait_for_load_state("load")
         data = {"approuve": "1", "cdrevision": info["cdrevision"], "cdmemberindex": -1,
                 "specificactionsid": info["specificActionsClass"], "cdchecklist": None,
                 "cdfield": info["objectCode"], "isApproved": True, "time": datetime.now().strftime("%H:%M:%S")}
-        await page.evaluate("d => saveAndExecuteRevision(d)", data)  # o que o botão faz depois da confirmação
-        for _ in range(60):
-            await asyncio.sleep(1)
-            now = await find_form(s, idform)
-            if not now["editing"]:
-                return now
-        raise SEError("a liberação não terminou em 60 s; confira o formulário na tela")
-    finally:
-        try:
-            cdp = await s._ctx.new_cdp_session(page)
-            await asyncio.wait_for(cdp.send("Page.close"), 10)
-        except Exception:
-            pass
+        # o que o botão faz depois da confirmação; o envio final vira fetch para a resposta (feita para uma janela
+        # própria) não rodar no workspace, que é o window.top do iframe
+        if name:
+            await page.evaluate("n => { content_geral.frame_dataOverall.document.getElementById('nmform').value = n }", name)
+        sent = await page.evaluate("""d => { const f = content_geral.document.getElementById('formSave'); let sent = null;
+            f.submit = () => { sent = fetch(f.action, {method: 'POST', body: new URLSearchParams(new FormData(f)),
+                credentials: 'include'}).then(async r => ({status: r.status, body: await r.text()})); };
+            saveAndExecuteRevision(d);
+            return sent || {status: 0, body: ''}; }""", data)
+    if sent["status"] != 200:
+        why = " ".join(m for m in msgs if m) or (f"HTTP {sent['status']}" if sent["status"] else "a tela não enviou a liberação")
+        raise SEError(f"liberação recusada: {why}")
+    for _ in range(60):
+        now = await find_form(s, idform)
+        if not now["editing"]:
+            return now
+        await asyncio.sleep(1)
+    raise SEError("a liberação não terminou em 60 s; confira o formulário na tela")
 
 
 async def open_process_revision(s: Session, identifier: str) -> dict:

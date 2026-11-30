@@ -21,6 +21,61 @@ SE, SENAO, FIM, RETORNO, VERDADEIRO, FALSO, VALORCAMPO, E, OU = (
     "$207439", "$207440", "$207406", "$207452", "$207450", "$207404", "$208037", "$202379", "$202377")
 ALTERAREXECUTOR = "$314256"  # op.changeExecutor(idActivity, 3, <matrícula>, '') nas fórmulas de executor da atividade
 EXEC_MANAGER = "13"  # executor = gestor do iniciador (visto em processo real; não testado em execução)
+# padrão visual dos processos reais (preenchimento, borda, espessura): etapa azul, decisão laranja, início amarelo,
+# fim vermelho; links azuis sem borda e, para cancelar, vermelhos
+STYLE = {ACT: ("#8FD9ED", "#0078B3", "2"), XOR: ("#F9C590", "#CB7000", "4"), START: ("#FBEE8C", "#D1AB00", "2"),
+         END: ("#F3A28A", "#B02200", "2"), "link": ("#8FD9ED", "#FFFFFF", "0"), "cancel": ("#F3A28A", "#B02200", "2")}
+BELOW, ABOVE, CENTER = "11", "13", "9"  # posição do rótulo (fgposlabel): abaixo, acima, dentro
+LANE_W, CANCEL_W, ROW_H, AW, AH, EV, LABEL_W = 340, 240, 190, 130, 80, 40, 100
+
+
+def _minutes(step: dict) -> str:
+    """Prazo da etapa em minutos, como o SE grava (qthours). Sem prazo: 0, como nos processos reais."""
+    d = step.get("deadline")
+    if d is None:
+        return "0"
+    if not isinstance(d, dict) or len(d) != 1 or not d.keys() <= {"hours", "days"}:
+        raise ValueError(f"etapa '{step['name']}': deadline deve ser {{'hours': n}} ou {{'days': n}}")
+    (unit, n), = d.items()
+    if isinstance(n, bool) or not isinstance(n, (int, float)) or n <= 0:
+        raise ValueError(f"etapa '{step['name']}': prazo deve ser um número positivo")
+    # shortcut: dia = 8 h úteis (os reais só usam horas: 120/240/480/960 min); confirmar a conta no SE
+    return str(round(n * 60 * (8 if unit == "days" else 1)))
+
+
+def _text_box(text: str, cx: float, cy: float, pos: str, width: float = LABEL_W) -> tuple:
+    """Caixa aproximada do rótulo de um evento: quebra na largura do rótulo, ~6 px por letra, 14 px por linha."""
+    lines, cur = [], ""
+    for w in text.split():
+        if cur and len(f"{cur} {w}") * 6 > width:
+            lines.append(cur)
+            cur = w
+        else:
+            cur = f"{cur} {w}".strip()
+    lines.append(cur)
+    tw, th = min(width, max(map(len, lines)) * 6), 14 * len(lines)
+    y0 = cy + EV / 2 + 2 if pos == BELOW else cy - EV / 2 - 2 - th
+    return cx - tw / 2, y0, cx + tw / 2, y0 + th
+
+
+def _hits(p, q, r, m: float) -> bool:
+    """O trecho (ou caixa) de p a q encosta na caixa r ampliada em m px (m negativo: só o interior)."""
+    return (min(p[0], q[0]) < r[2] + m and max(p[0], q[0]) > r[0] - m
+            and min(p[1], q[1]) < r[3] + m and max(p[1], q[1]) > r[1] - m)
+
+
+def _overlap(a, b) -> int:
+    """Penalidade entre dois trechos ortogonais: correr por cima do outro (300) ou cruzar (40)."""
+    (p, q), (s, t) = a, b
+    ah, bh = abs(p[1] - q[1]) < 1, abs(s[1] - t[1]) < 1
+    if ah == bh:  # paralelos: na mesma linha e com trecho em comum
+        i, j = (1, 0) if ah else (0, 1)
+        common = min(max(p[j], q[j]), max(s[j], t[j])) - max(min(p[j], q[j]), min(s[j], t[j]))
+        return 300 if abs(p[i] - s[i]) < 6 and common > 6 else 0
+    (h0, h1), (v0, v1) = (a, b) if ah else (b, a)
+    x, y = v0[0], h0[1]
+    crosses = min(h0[0], h1[0]) + 1 < x < max(h0[0], h1[0]) - 1 and min(v0[1], v1[1]) + 1 < y < max(v0[1], v1[1]) - 1
+    return 40 if crosses else 0
 
 
 class TemplateError(ValueError):
@@ -47,21 +102,29 @@ class _Condition:
         F = form_doc["form"]
         self.table = F["entityList"][F["oidentity"]]["idname"]
         self.attrs = {a["idname"]: a for a in F["AttListData"].values() if a["oidentity"] == F["oidentity"]}
-        self.labels = {}
+        self.labels = {a["nmlabel"]: c for c, a in self.attrs.items() if a.get("nmlabel")}
+        self.options = {}  # grupo de opções: o SE grava o número da opção, não o texto
         cols = {a["oidattrmodel"]: a["idname"] for a in self.attrs.values()}
         for it in F["itemList"].values():
-            if it.get("oidattributemodel") in cols:
-                self.labels.setdefault(it["nmlabel"], cols[it["oidattributemodel"]])
+            col = cols.get(it.get("oidattributemodel"))
+            if col and it["fgtype"] == seform.RADIO:
+                self.options.setdefault(col, {})[it.get("nmlabel")] = it.get("nmvalue")
+            elif col:
+                self.labels.setdefault(it["nmlabel"], col)
         self.marks, self.relations = {}, {"entity": {}, "entityattrib": {}}
 
     def mark(self, key) -> str:
         return self.marks.setdefault(key, f"{MARK}{len(self.marks) + 1}")
 
-    def _read(self, name: str, reads: dict, tx: list, js: list) -> str:
-        """Variável com o valor do campo (lido uma vez por fórmula); registra os marcadores do export."""
+    def col(self, name: str) -> str:
         col = name if name in self.attrs else self.labels.get(name)
         if not col:
             raise ValueError(f"campo '{name}' não existe no formulário")
+        return col
+
+    def _read(self, name: str, reads: dict, tx: list, js: list) -> str:
+        """Variável com o valor do campo (lido uma vez por fórmula); registra os marcadores do export."""
+        col = self.col(name)
         if col not in reads:
             ent = self.mark(("entity", self.table))
             att = self.mark(("attr", col))
@@ -98,15 +161,17 @@ class _Condition:
             if "field" not in c:
                 raise ValueError(f"decisão: condição sem 'field', 'all' ou 'any': {c}")
             v = column(c["field"])
+            opts = self.options.get(self.col(c["field"]), {})
+            lit = lambda x: _lit(opts.get(x, x))  # aceita o texto da opção e grava o número
             if "equals" in c or "not_equals" in c:
                 eq = "equals" in c
-                val = _lit(c["equals"] if eq else c["not_equals"])
+                val = lit(c["equals"] if eq else c["not_equals"])
                 return f"{v} {'=' if eq else '<>'} {val}", f"_se{v} {'==' if eq else '!='} {val}"
             if "in" in c:
-                vals = [_lit(x) for x in c["in"]]
+                vals = [lit(x) for x in c["in"]]
                 return (f"({f' {OU} '.join(f'{v} = {x}' for x in vals)})", f"({' || '.join(f'_se{v} == {x}' for x in vals)})")
             if "not_in" in c:
-                vals = [_lit(x) for x in c["not_in"]]
+                vals = [lit(x) for x in c["not_in"]]
                 return (f"({f' {E} '.join(f'{v} <> {x}' for x in vals)})", f"({' && '.join(f'_se{v} != {x}' for x in vals)})")
             if "empty" in c:
                 if c["empty"]:
@@ -155,14 +220,21 @@ def build_linear(template: dict, identifier: str, name: str, steps: list[str], f
     return build_process(template, identifier, name, [{"name": s} for s in steps], form_doc)
 
 
-def build_process(template: dict, identifier: str, name: str, steps: list[dict], form_doc: dict) -> dict:
+def build_process(template: dict, identifier: str, name: str, steps: list[dict], form_doc: dict,
+                  description: str | None = None) -> dict:
     """Processo com raias por executor e o formulário `form_doc` em todas as etapas.
 
     steps: [{"name": "Triagem", "executor": {"team": "TI*", "name": "Equipe TI"},
+             "deadline": {"hours": 8}, "description": "Classifique e priorize a solicitação.",
              "actions": [{"name": "Atender", "to": "Prioridade alta?"}, {"name": "Cancelar", "to": "@cancelado"}]},
             {"name": "Prioridade alta?", "decision": [
-                {"when": {"field": "prioridade", "equals": "Alta"}, "to": "Atendimento urgente"},
-                {"to": "Atendimento normal"}]}, ...]
+                {"name": "Sim", "when": {"field": "prioridade", "equals": "Alta"}, "to": "Atendimento urgente"},
+                {"name": "Não", "to": "Atendimento normal"}]}, ...]
+    deadline: prazo da etapa, {"hours": n} ou {"days": n} (dia = 8 h úteis); sem ele, a etapa não tem prazo.
+    description: instruções da etapa (descrição da atividade). "notify": true liga o aviso ao executor.
+    description (argumento): descrição do processo.
+    Desenho: rótulo nos ramos das decisões e nos fluxos de etapas com mais de um botão; fluxo direto que não
+    passa sem atravessar outra etapa vira par de links, como os retornos e o cancelamento.
     Ação com "skip_required": true (ex.: Devolver, Cancelar) não cobra os campos obrigatórios.
     Destinos: nome de outra etapa ou decisão, "@finalizado" ou "@cancelado". Sem "actions", a etapa ganha
     "Avançar" para o próximo item da lista (ou "@finalizado", se for o último). Executor padrão: o iniciador.
@@ -171,7 +243,8 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
     Executor: "iniciador" (padrão), {"team": "<equipe>", "name": ...}, "gestor" (gestor do iniciador; não testado
     em execução) ou {"field": "<campo com a MATRÍCULA do usuário>", "fallback": "iniciador" | {"team": ...}}:
     a etapa vai para o usuário cuja matrícula está no campo (preencha com a regra {"from": "usuario_matricula"});
-    com o campo vazio, fica com o fallback.
+    com o campo vazio, fica com o fallback. Essas etapas ficam numa raia própria, com o "name" do executor
+    (padrão "Responsável").
     """
     form = seform.form_refs(form_doc)
     if not steps:
@@ -234,25 +307,32 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
 
     formulas, cond = {}, _Condition(form_doc)  # fórmulas do processo (decisões e executores) e seus marcadores
 
-    # raias: uma por executor, na ordem em que aparecem
-    teams, lanes, lane_of = {}, {}, {}
+    # raias: uma por executor, na ordem em que aparecem; executor vindo de campo ganha raia própria
+    teams, lanes, lane_of, exec_of, lane_exec = {}, {}, {}, {}, {}
     for s, _ in plan:
-        ex = s.get("executor") or "iniciador"
-        if isinstance(ex, dict) and ex.get("field"):  # quem executa vem do formulário; a reserva é a raia
+        if "decision" in s:
+            continue
+        ex, lane_key = s.get("executor") or "iniciador", None
+        if isinstance(ex, dict) and ex.get("field"):  # quem executa vem do formulário; a reserva é o executor gravado
+            cond.col(ex["field"])
+            lane_key, lane_name = f"campo:{ex['field']}", ex.get("name") or "Responsável"
             ex = ex.get("fallback") or "iniciador"
         if ex not in ("iniciador", "gestor") and not (isinstance(ex, dict) and ex.get("team")):
             raise ValueError(f"etapa '{s['name']}': executor deve ser 'iniciador', 'gestor', {{'team': '<equipe>'}} "
-                             f"ou {{'field': '<campo com o login>', 'fallback': ...}}")
+                             f"ou {{'field': '<campo com a matrícula>', 'fallback': ...}}")
         key = ex if ex in ("iniciador", "gestor") else ex["team"]
         if key not in ("iniciador", "gestor") and key not in teams:
             if team_tpl is None:
                 raise TemplateError("o processo-modelo não tem equipe para servir de modelo")
             teams[key] = {**copy.deepcopy(team_tpl), "cdteam": nid(), "idteam": key, "nmteam": ex.get("name") or key,
                           "oidpermission": None, "cdmapping": None}
-        if key not in lanes:
-            lanes[key] = {**copy.deepcopy(lane_tpl), "cdlane": nid(),
-                          "nmlane": {"iniciador": "Iniciador", "gestor": "Gestor do iniciador"}.get(key) or teams[key]["nmteam"]}
-        lane_of[s["name"]] = key
+        if lane_key is None:
+            lane_key = key
+            lane_name = {"iniciador": "Iniciador", "gestor": "Gestor do iniciador"}.get(key) or teams[key]["nmteam"]
+        if lane_key not in lanes:
+            lanes[lane_key] = {**copy.deepcopy(lane_tpl), "cdlane": nid(), "nmlane": lane_name}
+        lane_of[s["name"]], exec_of[s["name"]] = lane_key, key
+        lane_exec.setdefault(lane_key, key)
     lx, ly = map(float, lane_tpl["nmpositionxpdl"].split(","))
     link_tpl = {t: next((v for v in structs.values() if v["fgtype"] == t), None) for t in (LINK_SEND, LINK_RECV)}
 
@@ -261,25 +341,36 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
         n.update(cdstruct=nid(), **kw)
         return n
 
+    def style(n, kind, pos, label_w):
+        fill, border, size = STYLE[kind]
+        n.update(nmcolor=fill, nmbordercolor=border, nrbordersize=size, nrfontsize="12", fgposlabel=pos,
+                 nmsizelabel=str(label_w))
+
     # nós (a posição vem depois, no desenho)
     start = node_from(start_tpl)
+    style(start, START, BELOW, 60)
     nodes, activities, gen, acts, gws, node_lane = {}, {}, {}, [], [], {}
     prev_lane = lane_of[names[0]]
     for s, _ in plan:
         step = s["name"]
         if "decision" in s:  # decisão fica na raia da etapa anterior
             g = node_from(gw_tpl, idstruct=step, fgexecutortype=EXEC_STARTER, cdteam=None, cdrole=None)
+            style(g, XOR, ABOVE, 120)
             nodes[step], node_lane[step] = g, prev_lane
             gws.append(g)
             continue
-        prev_lane = lane_of[step]
-        team = teams.get(prev_lane)
+        prev_lane, who = lane_of[step], exec_of[step]
+        team, minutes, desc = teams.get(who), _minutes(s), s.get("description")
+        if desc is not None and not isinstance(desc, str):
+            raise ValueError(f"etapa '{step}': description deve ser texto")
         a = node_from(act_tpl)
         cdact, cdgen = nid(), nid()
         a.update(nmactivity=step, cdactivity=cdact, idstruct=step, idactivity=step,
-                 fgexecutortype=EXEC_TEAM if team else EXEC_MANAGER if prev_lane == "gestor" else EXEC_STARTER,
-                 cdteam=team["cdteam"] if team else None, cdformulaexecutor=None,
-                 cdrole=None, fgnotification="2", cdobjectassocgroup=None, cdassoc=None, cdmapping=None)
+                 fgexecutortype=EXEC_TEAM if team else EXEC_MANAGER if who == "gestor" else EXEC_STARTER,
+                 cdteam=team["cdteam"] if team else None, cdformulaexecutor=None, cdrole=None,
+                 fgnotification="1" if s.get("notify") else "2", cdobjectassocgroup=None, cdassoc=None, cdmapping=None,
+                 qthours=minutes, txactivity=desc, fgfillcolor="1")
+        style(a, ACT, CENTER, AW)
         ex = s.get("executor")
         if isinstance(ex, dict) and ex.get("field"):
             text, code = cond.executor_formula(ex["field"])
@@ -288,26 +379,30 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
             a["fgvalueattribexec"] = "1"
             formulas[cd] = {**copy.deepcopy(formula_tpl), "cdformula": cd, "cdproc": T.get("cdproc"),
                             "cdprod": "39", "txformula": text, "txcompiled": code}
+        # prazo e descrição ficam na atividade e no registro genérico, como nos processos reais
         activities[cdact] = {**copy.deepcopy(act_rec_tpl), "cdactivity": cdact, "idactivity": step,
-                             "nmactivity": step, "cdgenactivity": cdgen}
-        gen[cdgen] = {**copy.deepcopy(T["gnActivityList"][act_rec_tpl["cdgenactivity"]]), "cdgenactivity": cdgen}
+                             "nmactivity": step, "cdgenactivity": cdgen, "qthours": minutes, "txactivity": desc}
+        gen[cdgen] = {**copy.deepcopy(T["gnActivityList"][act_rec_tpl["cdgenactivity"]]), "cdgenactivity": cdgen,
+                      "qtminutesplan": None if minutes == "0" else minutes, "dsactivity": desc}
         nodes[step], node_lane[step] = a, prev_lane
         acts.append(a)
 
     # ligações: retornos (destino anterior) e cancelamentos vão por par de links, como nos processos reais
     index = {n: i for i, n in enumerate(names)}
-    edges = []  # (origem, destino, ação ou ramo, é decisão)
+    edges = []  # (origem, nº da saída, destino, ação ou ramo)
     for s, outs in plan:
-        for o in outs:
-            edges.append((s["name"], o["to"], o, "decision" in s))
+        for i, o in enumerate(outs):
+            edges.append((s["name"], i, o["to"], o))
     jump = lambda src, dst: dst == CANCELED or (dst in index and index[dst] <= index[src])
     use_links = all(link_tpl.values())
-    if any(dst == CANCELED for _, dst, _, _ in edges):
+    if any(dst == CANCELED for _, _, dst, _ in edges):
         lanes["cancelamento"] = {**copy.deepcopy(lane_tpl), "cdlane": nid(), "nmlane": "Cancelamento"}
+        lane_exec["cancelamento"] = "iniciador"
     ends = {}
     for k in sorted(end_tpls):
-        src = next(src for src, dst, _, _ in edges if dst == k)
+        src = next(src for src, _, dst, _ in edges if dst == k)
         ends[k] = node_from(end_tpls[k])
+        style(ends[k], END, BELOW, LABEL_W)
         node_lane[k] = "cancelamento" if k == CANCELED else node_lane[src]
         nodes[k] = ends[k]
 
@@ -322,19 +417,18 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
 
     put(names[0], 0)
     for item in [*names[1:], *[k for k in ends if k != CANCELED]]:
-        preds = [src for src, dst, _, _ in edges if dst == item and src in row and not jump(src, dst)]
+        preds = [src for src, _, dst, _ in edges if dst == item and src in row and not jump(src, dst)]
         put(item, max((row[p] + (node_lane[p] == node_lane[item]) for p in preds), default=max(row.values()) + 1))
     if CANCELED in ends:
         row["@receber"] = 0
         put(CANCELED, 1)
 
     order_lanes = list(lanes)
-    lane_w = {k: 220 if k == "cancelamento" else 300 for k in order_lanes}
+    lane_w = {k: CANCEL_W if k == "cancelamento" else LANE_W for k in order_lanes}
     lane_x, x = {}, lx
     for k in order_lanes:
         lane_x[k], x = x, x + lane_w[k]
-    ROW_H, TOP, AW, AH, EV = 170, ly + 110, 130, 80, 40  # espaço no topo para o link de retorno da primeira linha
-    total_h = TOP - ly + (max(row.values()) + 1) * ROW_H + 60
+    TOP = ly + 45 + 110  # título da raia + espaço para o link acima da primeira linha
 
     def center(item):
         k = node_lane[item]
@@ -343,78 +437,199 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
     def box(n, cx, cy, w, h, lane_key):
         n.update(cdlane=lanes[lane_key]["cdlane"], nmpositionxpdl=f"{cx - w / 2},{cy - h / 2}", nmsize=f"{int(w)},{int(h)}")
 
+    geo = lambda n: tuple(map(float, n["nmpositionxpdl"].split(","))) + tuple(map(float, n["nmsize"].split(",")))
+    rects, segs = [], []  # o que já está desenhado: caixas (x0, y0, x1, y1, dono) e trechos de fluxo
+
+    def solid(n, label=None, pos=BELOW, width=LABEL_W):
+        x, y, w, h = geo(n)
+        rects.append((x, y, x + w, y + h, n["cdstruct"]))
+        if label:
+            rects.append((*_text_box(label, x + w / 2, y + h / 2, pos, width), n["cdstruct"] + "#"))
+
     for item, n in nodes.items():
         cx, cy = center(item)
         w, h = (AW, AH) if n["fgtype"] == ACT else (EV, EV)
         box(n, cx, cy, w, h, node_lane[item])
+        solid(n, None if n["fgtype"] == ACT else n.get("idstruct"), ABOVE if n["fgtype"] == XOR else BELOW,
+              120 if n["fgtype"] == XOR else LABEL_W)
     fx, fy = center(names[0])
     box(start, fx - AW / 2 - 50, fy, EV, EV, node_lane[names[0]])  # início à esquerda da primeira etapa
-    for k, lane in lanes.items():
-        lane.update(nmpositionxpdl=f"{lane_x[k]},{ly}", nmsize=f"{int(lane_w[k])},{int(total_h)}",
-                    idsizetitle=f"{int(lane_w[k])},45")  # título da raia na largura dela
+    solid(start, start.get("idstruct"), BELOW, 60)
 
-    geo = lambda n: tuple(map(float, n["nmpositionxpdl"].split(","))) + tuple(map(float, n["nmsize"].split(",")))
+    def cost(pts, own=()):
+        """Custo de um traçado: atravessar etapa, evento ou rótulo é proibitivo; correr por cima de outro fluxo é
+        ruim; cruzar, tolerável; curvas e comprimento desempatam."""
+        c = 15 * (len(pts) - 2)
+        for p, q in zip(pts, pts[1:]):
+            c += (abs(p[0] - q[0]) + abs(p[1] - q[1])) / 100
+            for r in rects:
+                if r[4].rstrip("#") in own and r[4].endswith("#"):
+                    continue  # rótulo do próprio nó (ex.: decisão com o fluxo entrando por cima)
+                c += 1000 * _hits(p, q, r, -1 if r[4] in own else 4)
+            c += sum(_overlap((p, q), sg) for sg in segs)
+        return c
 
-    def route(a, b):
-        """Fluxo ortogonal: desce na mesma raia, anda na horizontal na mesma linha, ou sai pelo lado e desce."""
+    def candidates(a, b):
+        """Traçados ortogonais: reto, lado -> cima/baixo, baixo/cima -> lado, pelo vão antes do destino ou, na
+        mesma coluna, contornando pelo lado; etapas aceitam saída/entrada deslocada do centro."""
         ax, ay, aw, ah = geo(a)
         bx, by, bw, bh = geo(b)
         acx, acy, bcx, bcy = ax + aw / 2, ay + ah / 2, bx + bw / 2, by + bh / 2
-        if abs(acx - bcx) < 1:
-            return [(acx, ay + ah), (bcx, by)] if bcy > acy else [(acx, ay), (bcx, by + bh)]
-        side = ax + aw if bcx > acx else ax
-        if abs(acy - bcy) < 1:
-            return [(side, acy), (bx if bcx > acx else bx + bw, bcy)]
-        return [(side, acy), (bcx, acy), (bcx, by if bcy > acy else by + bh)]
+        offs = lambda n: (0, -25, 25) if n["fgtype"] == ACT else (0,)
+        down = bcy > acy
+        ya, yb = (ay + ah, by) if down else (ay, by + bh)
+        for oa in offs(a):
+            for ob in offs(b):
+                pen = 3 * (oa != 0) + 3 * (ob != 0)  # centro primeiro
+                if abs(acx - bcx) < 1:
+                    if oa == ob:
+                        yield pen, [(acx + oa, ya), (bcx + ob, yb)]
+                    for side in (1, -1):
+                        xs = acx + side * (AW / 2 + 30)
+                        yield pen, [(acx + side * aw / 2, acy + oa), (xs, acy + oa), (xs, bcy + ob), (bcx + side * bw / 2, bcy + ob)]
+                    continue
+                xa, xb = (ax + aw, bx) if bcx > acx else (ax, bx + bw)
+                if abs(acy + oa - bcy - ob) < 1:
+                    yield pen, [(xa, acy + oa), (xb, bcy + ob)]
+                yield pen, [(xa, acy + oa), (bcx + ob, acy + oa), (bcx + ob, yb)]
+                yield pen, [(acx + oa, ya), (acx + oa, bcy + ob), (xb, bcy + ob)]
+                gy = yb - (ROW_H - AH) / 2 * (1 if down else -1)
+                yield pen, [(acx + oa, ya), (acx + oa, gy), (bcx + ob, gy), (bcx + ob, yb)]
 
     flows = {}
 
-    def link(a, b, pts=None, **extra):
-        pts = pts or route(a, b)
+    def link(a, b, pts, **extra):
         f = {**copy.deepcopy(flow_tpl), "cdflow": nid(), "cdstructfrom": a["cdstruct"], "cdstructto": b["cdstruct"],
              "cdflowtemp": None, "cdgatewaystruct": None, "cdgatewayflowout": None, "cdformula": None,
-             "fgdefaultflow": None, "idflow": None, "fghidden": "2",
+             "fgdefaultflow": None, "idflow": None, "nmflow": None, "fghidden": "2", "fglabelhide": "1",
+             "nmpositionlabel": None, "nmstylexpdl": "2",  # 2: linha pelos pontos gravados, como na maioria dos reais
              "nmpositionxpdl": ";".join(f"{px:.0f},{py:.0f}" for px, py in pts), **extra}
         flows[f["cdflow"]] = f
+        if f["fghidden"] != "1":
+            segs.extend(zip(pts, pts[1:]))
         return f
 
-    links, receivers, sends = [], {}, {}
+    def flow_label(f, text, pts):
+        """Rótulo junto ao início do fluxo, do lado livre (nmpositionlabel = canto superior esquerdo do texto)."""
+        text = text[:50]
+        w, h = len(text) * 6, 14
+        (px, py), (qx, qy) = pts[0], pts[1]
+        if abs(px - qx) < 1:
+            y0 = py + 4 if qy > py else py - 4 - h
+            spots = [(px + 5, y0), (px - 5 - w, y0)]
+        else:
+            x0 = px + 6 if qx > px else px - 6 - w
+            spots = [(x0, py - 3 - h), (x0, py + 3)]
+        bad = lambda p: (sum(_hits(p, (p[0] + w, p[1] + h), r, 1) for r in rects) +
+                         sum(_hits(s, t, (*p, p[0] + w, p[1] + h), 0) for s, t in segs))
+        x0, y0 = min(spots, key=bad)
+        rects.append((x0, y0, x0 + w, y0 + h, f["cdflow"] + "#"))
+        f.update(fglabelhide="2", nmflow=text, idflow=text, nmpositionlabel=f"{x0:.0f},{y0:.0f}")
 
-    def link_node(kind, label, lane_key, cx, cy):
-        team = teams.get(lane_key)
-        n = node_from(link_tpl[kind], idstruct=label, fgexecutortype=EXEC_TEAM if team else EXEC_STARTER,
+    links, receivers = [], {}
+
+    def link_node(kind, label, lane_key, cx, cy, pos, canceled):
+        team = teams.get(lane_exec[lane_key])
+        n = node_from(link_tpl[kind], idstruct=label[:50], fgexecutortype=EXEC_TEAM if team else EXEC_STARTER,
                       cdteam=team["cdteam"] if team else None, cdrole=None)
+        style(n, "cancel" if canceled else "link", pos, LABEL_W)
         box(n, cx, cy, EV, EV, lane_key)
+        solid(n, label[:50], pos)
         links.append(n)
         return n
 
+    def spot(n, label, receive):
+        """Lugar livre para um link junto ao nó n: o que menos esbarra no que já está desenhado. Envio prefere a
+        direita e embaixo; recebimento, em cima (seta descendo para a etapa)."""
+        x, y, w, h = geo(n)
+        cx, cy = x + w / 2, y + h / 2
+        d = (40, -40) if n["fgtype"] == ACT else (0,)
+        right = [((x + w + 55, cy), [(x + w, cy), (x + w + 35, cy)], BELOW)]
+        left = [((x - 55, cy), [(x, cy), (x - 35, cy)], BELOW)]
+        below = [((cx + o, y + h + 45), [(cx + o, y + h), (cx + o, y + h + 25)], BELOW) for o in d]
+        above = [((cx + o, y - 45), [(cx + o, y), (cx + o, y - 25)], ABOVE) for o in d]
+        opts = [*above[::-1], *left, *right, *below[::-1]] if receive else [*right, *below, *above, *left]
+
+        def score(i_opt):
+            i, ((lx_, ly_), conn, pos) = i_opt
+            k = 5 * i + cost(conn[::-1] if receive else conn, own={n["cdstruct"]})
+            for r in ((lx_ - 20, ly_ - 20, lx_ + 20, ly_ + 20), _text_box(label, lx_, ly_, pos)):
+                k += 1000 * sum(_hits(r[:2], r[2:4], o, 2) for o in rects)
+                k += 500 * sum(_hits(s, t, r, 0) for s, t in segs)
+            return k
+        _, ((lx_, ly_), conn, pos) = min(enumerate(opts), key=score)
+        return lx_, ly_, (conn[::-1] if receive else conn), pos
+
     def receiver(dst):
-        """Link de recebimento: um por destino (acima da etapa de retorno; na raia Cancelamento, para cancelar)."""
+        """Link de recebimento: um por destino (junto à etapa de retorno; na raia Cancelamento, para cancelar)."""
         if dst not in receivers:
             if dst == CANCELED:
-                cx, _ = center(CANCELED)
-                r = link_node(LINK_RECV, "Cancelar (receber)", "cancelamento", cx, TOP + AH / 2)
-                link(r, nodes[CANCELED])
+                cx, cy = center(CANCELED)
+                r = link_node(LINK_RECV, "Cancelar (receber)", "cancelamento", cx, TOP + AH / 2, ABOVE, True)
+                link(r, nodes[CANCELED], [(cx, TOP + AH / 2 + EV / 2), (cx, cy - EV / 2)])
             else:
-                cx, cy = center(dst)
-                r = link_node(LINK_RECV, "Retorno (receber)", node_lane[dst], cx - 40, cy - AH / 2 - 45)
-                bx, by, bw, bh = geo(nodes[dst])
-                link(r, nodes[dst], [(cx - 40, cy - AH / 2 - 25), (cx - 40, by)])
+                label = f"Receber {dst}"
+                cx, cy, conn, pos = spot(nodes[dst], label, receive=True)
+                r = link_node(LINK_RECV, label, node_lane[dst], cx, cy, pos, False)
+                link(r, nodes[dst], conn)
             receivers[dst] = r
         return receivers[dst]
 
-    def connect(src, dst, label, **extra):
-        """Fluxo de src para dst; retorno e cancelamento saem por um link ao lado da etapa de origem."""
-        if not (use_links and jump(src, dst)):
-            return link(nodes[src], nodes[dst], **extra)
-        k = sends.setdefault(src, 0)
-        sends[src] += 1
-        sx, sy, sw, sh = geo(nodes[src])
-        cy = sy + sh / 2 - 30 + 75 * k  # links empilhados à direita, com espaço para o rótulo
-        short = label if len(label) <= 14 else label.split()[0]
-        snd = link_node(LINK_SEND, f"{short} (enviar)", node_lane[src], sx + sw + 25 + EV / 2, cy)
-        link(snd, receiver(dst), [(sx + sw + 25 + EV, cy), (sx + sw + 65, cy)], fghidden="1")  # ligação invisível
-        return link(nodes[src], snd, [(sx + sw, cy), (sx + sw + 25, cy)], **extra)
+    out_flow = {}  # (etapa, nº da saída) -> fluxo que sai da etapa (o botão aponta para ele)
+
+    def extra_of(src, i, o):
+        """Campos do fluxo de saída de uma decisão: fórmula do ramo, caminho padrão e ordem dos ramos."""
+        if "decision" not in steps[index[src]]:
+            return {}
+        ex = {"nrorder": str(i + 1), "fgexecutegateway": "0"}
+        if "when" not in o:
+            return {**ex, "fgdefaultflow": "1"}
+        text, code = cond.formula(o["when"])
+        cd = nid()
+        formulas[cd] = {**copy.deepcopy(formula_tpl), "cdformula": cd, "cdproc": T.get("cdproc"),
+                        "cdprod": "39", "txformula": text, "txcompiled": code}
+        return {**ex, "cdformula": cd, "fgdefaultflow": "0"}
+
+    def caption(src, o):
+        """Rótulo do fluxo: ramo da decisão sempre; ação só quando a etapa tem mais de um botão."""
+        if "decision" in steps[index[src]]:
+            return o.get("name") or ("Padrão" if "when" not in o else o["to"])
+        return o["name"] if len(plan[index[src]][1]) > 1 else None
+
+    # fluxos diretos primeiro (os mais curtos antes); o que não passa limpo vira par de links
+    link(start, nodes[names[0]], [(fx - AW / 2 - 30, fy), (fx - AW / 2, fy)])
+    lane_idx = {k: i for i, k in enumerate(order_lanes)}
+    direct = [e for e in edges if not (use_links and jump(e[0], e[2]))]
+    direct.sort(key=lambda e: abs(row[e[2]] - row[e[0]]) + abs(lane_idx[node_lane[e[2]]] - lane_idx[node_lane[e[0]]]))
+    via_links = [e for e in edges if e not in direct]
+    for e in direct:
+        src, i, dst, o = e
+        a, b = nodes[src], nodes[dst]
+        own = {a["cdstruct"], b["cdstruct"]}
+        pts = min(candidates(a, b), key=lambda c: c[0] + cost(c[1], own))[1]
+        if use_links and cost(pts, own) >= 1000:
+            via_links.append(e)
+            continue
+        f = out_flow[(src, i)] = link(a, b, pts, **extra_of(src, i, o))
+        if caption(src, o):
+            flow_label(f, caption(src, o), pts)
+    via_links.sort(key=lambda e: (index[e[0]], e[1]))
+    for src, i, dst, o in via_links:
+        r = receiver(dst)
+        is_dec = "decision" in steps[index[src]]  # o ramo vai no fluxo; o link diz para onde
+        label = ("Cancelar" if dst == CANCELED else f"Para {dst}") if is_dec else o["name"]
+        sx, sy, conn, pos = spot(nodes[src], label, receive=False)
+        snd = link_node(LINK_SEND, label, node_lane[src], sx, sy, pos, dst == CANCELED)
+        rx, ry, _, _ = geo(r)
+        link(snd, r, [(sx, sy), (rx + EV / 2, ry + EV / 2)], fghidden="1")  # ligação invisível
+        f = out_flow[(src, i)] = link(nodes[src], snd, conn, **extra_of(src, i, o))
+        if is_dec:
+            flow_label(f, caption(src, o), conn)
+
+    total_h = max(r[3] for r in rects) - ly + 40
+    for k, lane in lanes.items():
+        lane.update(nmpositionxpdl=f"{lane_x[k]},{ly}", nmsize=f"{int(lane_w[k])},{int(total_h)}",
+                    idsizetitle=f"{int(lane_w[k])},45")  # título da raia na largura dela
 
     order = [start, *[nodes[s["name"]] for s, _ in plan]]
     for i, n in enumerate(order):  # o motor exige início = 0 e primeira atividade = 1
@@ -422,23 +637,12 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
 
     actions, actforms, formassoc, action_formulas = [], [], {}, {}
     optional = _optional_formula(form_doc)
-    link(start, nodes[names[0]])
     for s, outs in plan:
         a = nodes[s["name"]]
         if "decision" in s:
-            for br in outs:
-                if "when" not in br:
-                    connect(s["name"], br["to"], br.get("name") or "Padrão", fgdefaultflow="1", idflow=br.get("name"))
-                    continue
-                text, code = cond.formula(br["when"])
-                cd = nid()
-                formulas[cd] = {**copy.deepcopy(formula_tpl), "cdformula": cd, "cdproc": T.get("cdproc"),
-                                "cdprod": "39", "txformula": text, "txcompiled": code}
-                connect(s["name"], br["to"], br.get("name") or br["to"], cdformula=cd, fgdefaultflow="0",
-                        idflow=br.get("name") or br["to"])
             continue
         for n, act in enumerate(outs, 1):
-            f = connect(s["name"], act["to"], act["name"])
+            f = out_flow[(s["name"], n - 1)]
             actions.append({**copy.deepcopy(action_tpl), "cdstruct": a["cdstruct"], "cdtargetflow": f["cdflow"],
                             "cdaction": str(n), "nrorder": str(n), "nmaction": act["name"]})
             action_rule = None
@@ -475,6 +679,11 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
     )
     for k in ("pmactrevision", "pmactivity"):
         P["processData"][k].update(idactivity=identifier, nmactivity=name)
+    if description is not None:  # descrição do processo: na revisão e no registro genérico, como nos reais
+        P["processData"]["pmactrevision"]["txactivity"] = description
+        P["processData"]["pmactivity"]["txactivity"] = description
+        if process_gen in P["gnActivityList"]:
+            P["gnActivityList"][process_gen] = {**P["gnActivityList"][process_gen], "dsactivity": description}
     out = copy.deepcopy(template)
     out["data"]["PROCESS"] = [P]
     validate(out)

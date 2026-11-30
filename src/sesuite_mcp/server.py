@@ -75,31 +75,38 @@ async def se_export_process(identifier: str, save_to: str) -> str:
 
 @tool
 def se_build_process(template_procx: str, form_seform: str, identifier: str, name: str,
-                     steps: list[dict | str], save_to: str) -> str:
+                     steps: list[dict | str], save_to: str, description: str | None = None) -> str:
     """Gera (sem importar) um processo no padrão visual dos processos do SE: raias verticais (uma por executor),
     etapas descendo nas raias, fluxos ortogonais, e "Cancelar"/retornos por pares de links (enviar/receber) com uma
-    raia "Cancelamento" — sem linhas atravessando o diagrama. Confira com se_preview_process antes de importar.
+    raia "Cancelamento" — sem linhas atravessando o diagrama (um fluxo que atravessaria uma etapa vira par de
+    links). Cores, bordas e rótulos seguem os processos reais; "Sim/Não" das decisões ficam visíveis.
+    Confira com se_preview_process antes de importar.
 
     steps: lista de etapas. Cada uma pode ser só o nome (botão "Avançar" para a próxima) ou
     {"name": "Triagem", "executor": {"team": "<identificador da equipe>", "name": "Equipe TI"},
      "actions": [{"name": "Atender", "to": "Atendimento"}, {"name": "Devolver", "to": "Abertura"},
      {"name": "Cancelar", "to": "@cancelado", "skip_required": true}]}.
     "skip_required": true faz o botão não cobrar os campos obrigatórios (padrão para Devolver e Cancelar).
+    Por etapa, opcionais: "deadline": {"hours": n} | {"days": n} (prazo; dia = 8 h úteis; sem prazo = 0),
+    "description": "instruções para quem executa", "notify": true (aviso por e-mail ao executor; padrão desligado).
     Decisão automática (gateway), que segue pelo valor dos campos do formulário:
     {"name": "Prioridade alta?", "decision": [{"name": "Sim", "when": {"field": "prioridade", "equals": "Alta"},
      "to": "Atendimento urgente"}, {"name": "Não", "to": "Atendimento normal"}]} (o último ramo, sem "when",
-    é o caminho padrão; condições como em se_form_rules: equals, not_equals, in, not_in, empty, checked, all, any).
+    é o caminho padrão; condições como em se_form_rules: equals, not_equals, in, not_in, empty, checked, all, any;
+    em grupo de opções compare pelo texto da opção).
     Destinos: nome de outra etapa ou decisão, "@finalizado" ou "@cancelado". Executor padrão: o iniciador.
-    Executor definido no formulário: {"field": "<campo com a matrícula>", "fallback": {"team": "<equipe>"}} — a
-    etapa vai para quem tem aquela matrícula; campo vazio, para o fallback. "gestor" = gestor do iniciador.
+    Executor definido no formulário: {"field": "<campo com a matrícula>", "name": "Responsável",
+    "fallback": {"team": "<equipe>"}} — a etapa vai para quem tem aquela matrícula (campo vazio: para o fallback)
+    e fica numa raia própria com o "name". "gestor" = gestor do iniciador.
     Reimportar o mesmo identificador cria uma nova revisão do mesmo processo (libere com se_release_process).
     O identificador de cada etapa é o próprio nome (use-o em {"step": ...} nas regras do formulário).
     template_procx: processo exportado do próprio ambiente, usado como modelo.
     form_seform: formulário já criado no SE (o arquivo salvo por se_import_form).
+    description: descrição do processo (aparece nos dados do processo no SE).
     """
     norm = [{"name": st} if isinstance(st, str) else st for st in steps]
     doc = process_builder.build_process(procx.loads(_read(template_procx)), identifier, name, norm,
-                                        seform.loads(_read(form_seform)))
+                                        seform.loads(_read(form_seform)), description=description)
     Path(save_to).expanduser().write_bytes(procx.dumps(doc))
     return f"Processo {identifier} gerado em {save_to} com {len(steps)} etapa(s). Importe com se_import_process."
 
@@ -164,6 +171,12 @@ def se_build_form(template_seform: str, idform: str, name: str, table: str, sect
       size: xs (2 col), s (3), m (4), l (6), xl (8), full (12) ou 1-12; padrão por tipo (texto 4, data 2,
             caixa de seleção 3, botão 2, texto longo/opções/nota/grupo 12). O rótulo nunca fica cortado.
       "newline": true começa nova linha; "hidden": true leva o campo para a área auxiliar oculta.
+      Opcionais: "readonly": true (só leitura; use nos campos preenchidos por regra), "help": "dica" (ícone ⓘ),
+      "default" (valor inicial; em opção, o texto da opção; não vale para data/hora), "decimals": 1-6 (número
+      com casas decimais), "options_columns": n (opções em n colunas), "font": 10-36 (fonte da nota).
+    As linhas fecham as 12 colunas: texto, texto longo, opções, nota e grupo crescem; número, data e caixa de
+    seleção não. Cabeçalho: até 2 campos empilhados, mais que isso em pares; o campo de id "status" vira selo.
+    Ids reservados: secCabecalho, secDadosCabecalho, lblTitulo, secAuxiliar, cssTema.
     Blocos exclusivos (ex.: um por categoria): deixe lado a lado e habilite/desabilite por regra; não
     sobreponha, porque o SE decide quem pertence a cada seção pela posição.
     A área auxiliar sempre tem o botão "cssTema", usado pela regra {"theme": true} (veja se_form_rules).
@@ -266,10 +279,11 @@ async def se_open_revision(kind: str, identifier: str, save_to: str | None = Non
 
 
 @tool
-async def se_release_form(identifier: str) -> dict:
+async def se_release_form(identifier: str, name: str | None = None) -> dict:
     """Libera a revisão em edição do formulário (o mesmo que "Aceitar revisão" > Confirmar). Os processos que
-    usam o formulário passam a abrir a revisão nova nas próximas etapas."""
-    form = await revision.release_form(session(), identifier)
+    usam o formulário passam a abrir a revisão nova nas próximas etapas. name: novo nome do formulário (o import
+    na revisão não muda o nome)."""
+    form = await revision.release_form(session(), identifier, name)
     return {k: form[k] for k in ("idform", "nmform", "status", "cdrevision")}
 
 
@@ -283,11 +297,15 @@ async def se_form_rules(form_seform: str, rules: list[dict], dry_run: bool = Fal
     {"on": "carregar|alterar|clique|salvar", "field": "<campo ou botão, para alterar/clique>",
      "when": <condição, opcional>, "then": <ações>, "else": <ações, opcional>}
     Condição: {"field": "Prioridade", "equals": "Alta"} | "not_equals" | "in": [...] | "not_in": [...] |
-    "empty": true/false | "checked": true/false (caixa de seleção); {"step": "Triagem"} ou {"step": [...]}
+    "empty": true/false | "checked": true/false (caixa de seleção) | "before"/"after": "hoje" | {"field": "<data>"}
+    (datas) | "gt"/"lt": número; {"step": "Triagem"} ou {"step": [...]}
     (etapa atual do workflow = nome da etapa criada por se_build_process); {"all": [...]} e {"any": [...]}.
     Ações: "enable", "disable", "require", "optional", "show", "hide", "clear" (listas de campos ou de seções;
     ocultar também tira a obrigatoriedade), "fill": {"Campo": "texto" | {"field": "Outro campo"} |
-    {"from": "usuario|usuario_login|usuario_matricula|iniciador|iniciador_login|iniciador_matricula|etapa|etapa_nome|instancia|titulo|hoje"}},
+    {"from": "usuario|usuario_login|usuario_matricula|iniciador|iniciador_login|iniciador_matricula|etapa|etapa_nome|instancia|titulo|hoje|agora"}}
+    ("hoje" para campo de data; "agora" = data e hora em texto), "fill_once": {...} (igual a fill, só se o campo
+    estiver vazio), "append": {"historico": [{"from": "agora"}, " - ", {"from": "etapa"}]} (nova linha num texto
+    longo),
     "text": {"idDoRotulo": "texto"}, "alert": "mensagem", "run": ["idDoBotao"],
     "theme": true (aplica o tema visual: legendas e botões azuis, no padrão dos formulários do SE; use no "carregar").
     "salvar" roda antes de gravar (bom para preencher ou avisar), mas não impede a gravação: para exigir
@@ -297,6 +315,10 @@ async def se_form_rules(form_seform: str, rules: list[dict], dry_run: bool = Fal
     "alterar" vale para o clique em qualquer opção. Lista já existente no formulário: lida com VALORLISTA e
     aceita ações (exibir, exigir...), mas não "fill".
     Regras do mesmo evento/campo viram uma fórmula só, que substitui a anterior do evento.
+    Matriz por etapa (item da mesma lista, sem "on", na ordem do processo): {"stages": {"Backlog": {"edit":
+    ["secPlanejamento"], "require": ["prazo"]}, ...}, "readonly_others": true, "hide_future": true} — a etapa
+    edita só as suas seções, as anteriores ficam só leitura e as seguintes ocultas; regras "carregar" depois dela
+    ajustam o resultado. Numa mesma regra, ações de seção vêm antes das de campo (o campo prevalece).
     dry_run=true só devolve as fórmulas geradas, sem gravar.
     """
     doc = seform.loads(_read(form_seform))

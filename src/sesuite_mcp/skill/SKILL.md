@@ -25,9 +25,13 @@ Antes de qualquer ferramenta, levante o que faltar (pergunte só o que não dá 
 
 ## 2. Desenhar o formulário (`se_build_form`)
 
-Monte as seções pela ordem em que o processo acontece:
+Monte as seções pela ordem em que o processo acontece (mais exatamente, na ordem em que passam a aparecer: uma
+seção oculta no meio deixa um buraco na tela, então o que fica oculto até as últimas etapas vai para o fim;
+um histórico sempre visível pode vir logo depois da primeira seção). Identificador de coluna: até 16 caracteres
+(o SE descarta coluna maior sem avisar).
 
-1. **Cabeçalho**: `header_fields` com Nº da solicitação, data e hora de abertura (o logo vem do modelo).
+1. **Cabeçalho**: `header_fields` com Nº da solicitação, data de abertura e **Status** (id `status`, vira selo),
+   todos com `"readonly": true` (o logo vem do modelo).
 2. **Solicitante**: quem abre, contato, área; caixa "Abrir para outra pessoa" quando fizer sentido.
 3. **Detalhes da solicitação**: uma nota de instrução (`type: "note"`) antes de escolhas importantes; opções
    (`radio`) para categorias; **subgrupos lado a lado** (`type: "group"`, `size: 4`) para os detalhes de cada
@@ -37,6 +41,9 @@ Monte as seções pela ordem em que o processo acontece:
 
 Tipos: `text`, `number`, `textarea`, `date`, `hour`, `checkbox`, `radio` (opções fixas), `button`, `note`,
 `group`. Lista ligada a outra tabela **não** é gerada: use `radio`.
+Opcionais: `readonly` (todo campo preenchido por regra: número, datas automáticas, responsável, histórico),
+`help` (dica), `default` (ex.: prioridade "Média"), `decimals` (horas, valores), `options_columns`,
+`font` (nota usada como título de bloco). Uma nota com `size` completa o fim de uma linha curta.
 
 Tamanhos: deixe o MCP deduzir pelo rótulo (CEP, número, código ficam estreitos; telefone, valor, cidade médios;
 nome, e-mail, rua, responsável largos). Use `size` (`xs`, `s`, `m`, `l`, `xl`, `full` ou 1–12) só para ajustar,
@@ -52,7 +59,11 @@ Padrões que funcionam (e testados na tela real):
 
 | Necessidade | Regra |
 |---|---|
-| Visual igual ao dos formulários do SE | `{"on": "carregar", "then": {"theme": true}}` |
+| Visual igual ao dos formulários do SE | `{"on": "carregar", "then": {"theme": true}}` (sempre) |
+| Cada etapa edita só a sua seção | matriz `{"stages": {"Etapa": {"edit": ["secX"], "require": [...]}}, "readonly_others": true, "hide_future": true}` |
+| Data de abertura, solicitante, início preenchidos uma vez | `carregar` → `fill_once` com `{"from": "hoje"}` / `{"from": "iniciador"}` |
+| Histórico de movimentações | `salvar` → `append` no texto longo com `{"from": "agora"}`, etapa e usuário |
+| Data no passado não pode | `alterar` no campo, `when: {"field": "prazo", "before": "hoje"}` → `alert` + `clear` |
 | Número e cabeçalho automáticos | `carregar` → `fill` com `{"from": "instancia"}`, `disable` na seção do cabeçalho |
 | Seção de uma etapa só aparece nela | `carregar` + `when: {"step": "Tratativa"}` → `show`/`require`; senão `hide` |
 | Etapas seguintes não editam o que já foi preenchido | `carregar` + `when step` → `disable` nas seções anteriores |
@@ -83,10 +94,14 @@ etapas descendo dentro da raia e seguindo na mesma linha quando mudam de raia, f
 Confira com `se_preview_process` antes de importar.
 
 - Etapas com botões (`actions`), destinos `@finalizado` / `@cancelado` e retornos.
+- Em toda etapa: `deadline` (`{"hours": n}` ou `{"days": n}`, dia = 8 h úteis) e `description` (instruções
+  para quem executa). `notify: true` manda e-mail ao executor: só com executor de teste.
+- Nomes de etapa curtos: aparecem nos links como "Receber <etapa>".
 - `"skip_required": true` em **Devolver** e **Cancelar** (não cobram campos obrigatórios).
 - Decisões automáticas (`decision`) pelo valor dos campos; o último ramo, sem `when`, é o padrão.
 - Executores: `"iniciador"`, `{"team": "<equipe>", "name": "..."}`, ou
-  `{"field": "<campo com a matrícula>", "fallback": {"team": "..."}}` — a etapa vai para a pessoa cuja
+  `{"field": "<campo com a matrícula>", "name": "Responsável", "fallback": {"team": "..."}}` (raia própria
+  com o `name`) — a etapa vai para a pessoa cuja
   **matrícula** está no campo (login não funciona); vazio, para o fallback. `"gestor"` existe, mas não foi
   testado em execução.
 - O identificador de cada etapa é o próprio nome; é ele que as regras usam em `{"step": ...}`.
@@ -94,7 +109,7 @@ Confira com `se_preview_process` antes de importar.
 ## 5. Publicar e testar
 
 1. `se_login` (o usuário entra na janela do MCP; enquanto testa, ele não deve entrar no SE em outro navegador, ou
-   o SE derruba a sessão).
+   o SE derruba a sessão). A janela pode ficar minimizada ou atrás das outras: as ferramentas não abrem abas.
 2. `se_import_form` → `se_form_rules` → `se_build_process` → `se_import_process` → `se_release_process`.
 3. `se_start_workflow` e `se_execute_step` em cada etapa, preenchendo pelos rótulos (caixa de seleção e opção
    com `true`). Confira o caminho com `se_enabled_steps`.
@@ -102,6 +117,12 @@ Confira com `se_preview_process` antes de importar.
    identificadores e use `se_update_form_layout`. Para mudar o processo, importe de novo o mesmo identificador
    (cria uma nova revisão) e libere. Não crie um artefato novo a cada tentativa.
 5. Deixe claro no título das instâncias e nos nomes que são testes ("pode excluir").
+
+Exemplo completo e testado no SE (kanban com 8 colunas, decisão, executor pelo campo, matriz por etapa,
+histórico): `examples/kanban/` (`form.json`, `rules.json`, `steps.json`).
+
+`se_execute_step` grava pela API e **não roda as regras do formulário** (preenchimentos, obrigatórios
+condicionais, histórico): para validar regras, execute a etapa pela tela.
 
 ## 6. Alterar o que já existe (revisões)
 
@@ -117,7 +138,8 @@ liberada. Confirme com o usuário antes de abrir revisão de algo que não seja 
      `se_build_form` (mesmos identificadores de coluna) e `se_import_form(into_form=identificador)`. A tabela é a
      mesma: colunas de mesmo identificador continuam com os dados, as novas são criadas. Os itens e as regras da
      revisão são substituídos, então regrave as regras depois.
-3. `se_release_form` libera. Os processos que usam o formulário passam a abrir a revisão nova sem mexer neles.
+3. `se_release_form` libera (com `name`, renomeia: o import na revisão não muda o nome). Os processos que usam
+   o formulário passam a abrir a revisão nova sem mexer neles.
 
 Processo: para mudar pelo MCP, gere de novo com `se_build_process` e importe com `se_import_process` (o import
 já cria a revisão) e libere com `se_release_process`. `se_open_revision(kind="process")` abre a revisão para

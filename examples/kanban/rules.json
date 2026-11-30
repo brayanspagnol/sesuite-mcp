@@ -1,0 +1,407 @@
+[
+ {
+  "on": "carregar",
+  "then": {
+   "theme": true,
+   "fill": {
+    "status": {
+     "from": "etapa"
+    }
+   },
+   "fill_once": {
+    "numcard": {
+     "from": "instancia"
+    },
+    "dtabertura": {
+     "from": "hoje"
+    },
+    "solicitante": {
+     "from": "iniciador"
+    }
+   }
+  }
+ },
+ {
+  "stages": {
+   "Novo card": {
+    "edit": [
+     "secCard"
+    ]
+   },
+   "Backlog": {
+    "edit": [
+     "secPlanejamento"
+    ],
+    "require": [
+     "estimativa",
+     "prazo"
+    ]
+   },
+   "A fazer": {
+    "edit": [
+     "secExecucao"
+    ]
+   },
+   "Em andamento": {
+    "edit": [
+     "secExecucao",
+     "secConclusao"
+    ]
+   },
+   "Bloqueado": {
+    "edit": [
+     "secExecucao"
+    ]
+   },
+   "Em revisão": {
+    "edit": [
+     "secRevisao"
+    ],
+    "require": [
+     "resultadorevisao"
+    ]
+   },
+   "Validação do solicitante": {}
+  },
+  "readonly_others": true,
+  "hide_future": true
+ },
+ {
+  "on": "carregar",
+  "when": {
+   "all": [
+    {
+     "step": "Novo card"
+    },
+    {
+     "field": "obsplanejamento",
+     "empty": false
+    }
+   ]
+  },
+  "then": {
+   "show": [
+    "secPlanejamento"
+   ]
+  }
+ },
+ {
+  "on": "carregar",
+  "when": {
+   "all": [
+    {
+     "step": [
+      "Em andamento",
+      "Bloqueado"
+     ]
+    },
+    {
+     "field": "comentrevisor",
+     "empty": false
+    }
+   ]
+  },
+  "then": {
+   "show": [
+    "secRevisao"
+   ]
+  }
+ },
+ {
+  "on": "carregar",
+  "when": {
+   "step": "A fazer"
+  },
+  "then": {
+   "fill": {
+    "responsavel": {
+     "from": "usuario"
+    },
+    "matresponsavel": {
+     "from": "usuario_matricula"
+    }
+   }
+  }
+ },
+ {
+  "on": "carregar",
+  "when": {
+   "step": "Em andamento"
+  },
+  "then": {
+   "fill_once": {
+    "responsavel": {
+     "from": "usuario"
+    },
+    "matresponsavel": {
+     "from": "usuario_matricula"
+    }
+   },
+   "clear": [
+    "dtconclusao"
+   ]
+  }
+ },
+ {
+  "on": "carregar",
+  "when": {
+   "step": [
+    "A fazer",
+    "Em andamento"
+   ]
+  },
+  "then": {
+   "fill_once": {
+    "dtinicio": {
+     "from": "hoje"
+    }
+   }
+  }
+ },
+ {
+  "on": "carregar",
+  "when": {
+   "step": "Validação do solicitante"
+  },
+  "then": {
+   "fill": {
+    "dtconclusao": {
+     "from": "hoje"
+    }
+   }
+  }
+ },
+ {
+  "on": "carregar",
+  "when": {
+   "any": [
+    {
+     "field": "bloqueado",
+     "checked": true
+    },
+    {
+     "step": "Bloqueado"
+    }
+   ]
+  },
+  "then": {
+   "show": [
+    "motivobloqueio"
+   ]
+  },
+  "else": {
+   "hide": [
+    "motivobloqueio"
+   ]
+  }
+ },
+ {
+  "on": "carregar",
+  "when": {
+   "all": [
+    {
+     "step": [
+      "Em andamento",
+      "Bloqueado"
+     ]
+    },
+    {
+     "field": "bloqueado",
+     "checked": true
+    }
+   ]
+  },
+  "then": {
+   "require": [
+    "motivobloqueio"
+   ]
+  },
+  "else": {
+   "optional": [
+    "motivobloqueio"
+   ]
+  }
+ },
+ {
+  "on": "carregar",
+  "when": {
+   "all": [
+    {
+     "step": "Em andamento"
+    },
+    {
+     "field": "bloqueado",
+     "checked": false
+    }
+   ]
+  },
+  "then": {
+   "require": [
+    "solucao"
+   ]
+  },
+  "else": {
+   "optional": [
+    "solucao"
+   ]
+  }
+ },
+ {
+  "on": "carregar",
+  "when": {
+   "all": [
+    {
+     "step": "Em revisão"
+    },
+    {
+     "field": "resultadorevisao",
+     "equals": "Reprovado"
+    }
+   ]
+  },
+  "then": {
+   "require": [
+    "comentrevisor"
+   ]
+  },
+  "else": {
+   "optional": [
+    "comentrevisor"
+   ]
+  }
+ },
+ {
+  "on": "alterar",
+  "field": "bloqueado",
+  "when": {
+   "field": "bloqueado",
+   "checked": true
+  },
+  "then": {
+   "show": [
+    "motivobloqueio"
+   ],
+   "require": [
+    "motivobloqueio"
+   ]
+  },
+  "else": {
+   "hide": [
+    "motivobloqueio"
+   ]
+  }
+ },
+ {
+  "on": "alterar",
+  "field": "bloqueado",
+  "when": {
+   "all": [
+    {
+     "step": "Em andamento"
+    },
+    {
+     "field": "bloqueado",
+     "checked": false
+    }
+   ]
+  },
+  "then": {
+   "require": [
+    "solucao"
+   ]
+  },
+  "else": {
+   "optional": [
+    "solucao"
+   ]
+  }
+ },
+ {
+  "on": "alterar",
+  "field": "resultadorevisao",
+  "when": {
+   "field": "resultadorevisao",
+   "equals": "Reprovado"
+  },
+  "then": {
+   "require": [
+    "comentrevisor"
+   ]
+  },
+  "else": {
+   "optional": [
+    "comentrevisor"
+   ]
+  }
+ },
+ {
+  "on": "alterar",
+  "field": "prazo",
+  "when": {
+   "field": "prazo",
+   "before": "hoje"
+  },
+  "then": {
+   "alert": "O prazo não pode ser anterior a hoje.",
+   "clear": [
+    "prazo"
+   ]
+  }
+ },
+ {
+  "on": "alterar",
+  "field": "estimativa",
+  "when": {
+   "field": "estimativa",
+   "lt": 0
+  },
+  "then": {
+   "alert": "A estimativa não pode ser negativa.",
+   "clear": [
+    "estimativa"
+   ]
+  }
+ },
+ {
+  "on": "salvar",
+  "then": {
+   "append": {
+    "historico": [
+     {
+      "from": "agora"
+     },
+     " - ",
+     {
+      "from": "etapa"
+     },
+     " - ",
+     {
+      "from": "usuario"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "on": "salvar",
+  "when": {
+   "step": "Bloqueado"
+  },
+  "then": {
+   "clear": [
+    "bloqueado"
+   ]
+  }
+ },
+ {
+  "on": "salvar",
+  "when": {
+   "step": "Em andamento"
+  },
+  "then": {
+   "clear": [
+    "resultadorevisao"
+   ]
+  }
+ }
+]

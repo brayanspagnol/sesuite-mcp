@@ -10,14 +10,16 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 
-COLS, GAP, PAD, LEGEND, ROW_GAP, SECTION_GAP, MARGIN = 12, 10, 12, 26, 10, 14, 15
+COLS, GAP, PAD, LEGEND, ROW_GAP, SECTION_GAP, MARGIN = 12, 10, 12, 28, 10, 18, 15
 FIELD_H, LINE_H, CAPTION_H, CHAR_W = 40, 24, 18, 7.0
 DATE_ICONS, HOUR_W = 40, 70  # o SE desenha calendário e limpar fora da caixa da data; hora tem largura própria
-TITLE_FONT, TEXT_FONT = 20, 12
+TITLE_FONT, TEXT_FONT, OPT_GAP = 20, 12, 16
 # largura padrão em colunas por tipo de nó
 SPAN = {"text": 4, "number": 2, "date": 2, "hour": 2, "checkbox": 3, "button": 2, "radio": 12, "textarea": 12,
         "note": 12, "group": 12}
 SIZES = {"xs": 2, "s": 3, "m": 4, "l": 6, "xl": 8, "full": 12}
+MIN_BOX = {"text": 60, "number": 60, "date": 85 + DATE_ICONS, "hour": HOUR_W}  # caixa mínima em px (dd/mm/aaaa)
+GROW = ("text", "textarea", "radio", "note", "group")  # recebem as colunas que sobram na linha; número e data não
 
 
 @dataclass
@@ -29,6 +31,8 @@ class Node:
     newline: bool = False
     height: float | None = None    # texto longo
     label: str = ""
+    columns: int | None = None     # opções: colunas fixas
+    font: float | None = None      # nota: tamanho da fonte
 
 
 def _fmt(v: float) -> str:
@@ -66,17 +70,20 @@ def guess_span(kind: str, label: str) -> int:
     return min(hits)[1] if hits else SPAN.get(kind, 4)
 
 
+def _min_span(node: Node, col_w: float) -> int:
+    """Menor largura em colunas com o rótulo inteiro (o SE corta com reticências) e a caixa utilizável."""
+    need = MIN_BOX.get(node.kind, 0)
+    if node.kind in ("text", "number", "date", "hour", "checkbox", "button") and node.label:
+        need = max(need, _text_w(node.label) + (24 if node.kind in ("checkbox", "button") else 4))
+    return min(COLS, max(1, math.ceil((need + GAP) / (col_w + GAP))))
+
+
 def span_of(node: Node, col_w: float) -> int:
     s = node.size
     span = SIZES.get(s, s) if s is not None else guess_span(node.kind, node.label)
     if not isinstance(span, int) or not 1 <= span <= COLS:
         raise ValueError(f"tamanho inválido '{s}': use {sorted(SIZES)} ou um número de 1 a 12")
-    if node.kind in ("text", "number", "date", "hour", "checkbox", "button") and node.label:
-        # o rótulo não pode ficar cortado: alarga até caber (o SE corta com reticências)
-        need = _text_w(node.label) + (24 if node.kind in ("checkbox", "button") else 4)
-        while span < COLS and span * col_w + (span - 1) * GAP < need:
-            span += 1
-    return span
+    return max(span, _min_span(node, col_w))
 
 
 def _input_w(kind: str, w: float) -> float:
@@ -100,23 +107,27 @@ def _place(node: Node, x: float, y: float, w: float) -> float:
         _put(node.items[0], x, y + CAPTION_H - 4, w, 26)
         return FIELD_H
     if k == "note":
-        node.items[0]["vlfontsize"] = _fmt(TEXT_FONT)
-        lines = max(1, math.ceil(_text_w(node.label) / max(w, 1)))
-        h = lines * CAPTION_H + 4
+        font = node.font or TEXT_FONT
+        node.items[0]["vlfontsize"] = _fmt(font)
+        lines = max(1, math.ceil(_text_w(node.label) * font / TEXT_FONT / max(w, 1)))
+        h = lines * math.ceil(font * 1.5) + 4
         _put(node.items[0], x, y, w, h)
         return h
-    if k == "radio":  # legenda e opções em linha, quebrando quando não cabem
+    if k == "radio":  # legenda e opções: em linha quando cabem, senão em colunas iguais
         caption, options = node.items[0], node.items[1:]
         caption["vlfontsize"] = _fmt(TEXT_FONT)
         _put(caption, x, y, w, CAPTION_H)
-        cx, cy = x, y + CAPTION_H + 4
-        for it in options:
-            ow = min(w, _text_w(it["nmlabel"]) + 30)
-            if cx > x and cx + ow > x + w:
-                cx, cy = x, cy + LINE_H
-            _put(it, cx, cy, ow, 20)
-            cx += ow + 16
-        return cy + LINE_H - y
+        widths = [_text_w(it["nmlabel"]) + 30 for it in options]
+        inline = not node.columns and sum(widths) + OPT_GAP * (len(widths) - 1) <= w
+        cols = len(widths) if inline else node.columns or max(1, int((w + OPT_GAP) // (max(widths) + OPT_GAP)))
+        cw = (w - OPT_GAP * (cols - 1)) / cols
+        cx = x
+        for i, (it, ow) in enumerate(zip(options, widths)):
+            r, c = divmod(i, cols)
+            ox = cx if inline else x + c * (cw + OPT_GAP)
+            _put(it, ox, y + CAPTION_H + 4 + r * LINE_H, ow if inline else cw, 20)
+            cx += ow + OPT_GAP
+        return CAPTION_H + 4 + math.ceil(len(options) / cols) * LINE_H
     if k == "group":
         panel = node.items[0]
         top = LEGEND if panel.get("nmlabel") else PAD
@@ -127,66 +138,99 @@ def _place(node: Node, x: float, y: float, w: float) -> float:
     raise ValueError(f"nó desconhecido: {k}")
 
 
-def _grid(nodes: list[Node], x0: float, y0: float, width: float) -> float:
-    """Distribui os nós em linhas de 12 colunas; devolve a altura total."""
-    col_w = (width - (COLS - 1) * GAP) / COLS
-    col, row_y, row_h, row_groups = 0, y0, 0.0, []
-
-    def close_row():  # subgrupos da mesma linha ficam com a mesma altura
-        for g in row_groups:
-            g["vlheight"] = _fmt(row_h)
-
+def _rows(nodes: list[Node], col_w: float) -> list[list[list]]:
+    """Quebra os nós em linhas de 12 colunas ([[nó, colunas], ...]) sem deixar buraco no fim da linha:
+    um campo de texto que passa por uma coluna encolhe para caber, e o que sobra vai para os nós flexíveis."""
+    rows, col = [[]], 0
     for n in nodes:
         span = span_of(n, col_w)
         if col and (n.newline or col + span > COLS):
-            close_row()
-            row_y, col, row_h, row_groups = row_y + row_h + ROW_GAP, 0, 0.0, []
-        x = x0 + col * (col_w + GAP)
-        row_h = max(row_h, _place(n, x, row_y, span * col_w + (span - 1) * GAP))
-        if n.kind == "group":
-            row_groups.append(n.items[0])
+            free = COLS - col
+            if not n.newline and n.kind in ("text", "number") and free == span - 1 and free >= _min_span(n, col_w):
+                span = free
+            else:
+                rows.append([])
+                col = 0
+        rows[-1].append([n, span])
         col += span
-    close_row()
-    return row_y + row_h - y0 if nodes else 0.0
+    for row in rows:  # bordas alinhadas entre as linhas (linha de um nó só fica como está)
+        grow = sorted((c for c in row if c[0].kind in GROW), key=lambda c: -c[1])
+        if len(row) > 1 and grow:
+            for i in range(COLS - sum(s for _, s in row)):
+                grow[i % len(grow)][1] += 1
+    return rows
+
+
+def _grid(nodes: list[Node], x0: float, y0: float, width: float) -> float:
+    """Distribui os nós em linhas de 12 colunas; devolve a altura total."""
+    if not nodes:
+        return 0.0
+    col_w = (width - (COLS - 1) * GAP) / COLS
+    row_y = y0
+    for row in _rows(nodes, col_w):
+        col, row_h = 0, 0.0
+        for n, span in row:
+            row_h = max(row_h, _place(n, x0 + col * (col_w + GAP), row_y, span * col_w + (span - 1) * GAP))
+            col += span
+        for n, _ in row:  # subgrupos da mesma linha ficam com a mesma altura
+            if n.kind == "group":
+                n.items[0]["vlheight"] = _fmt(row_h)
+        row_y += row_h + ROW_GAP
+    return row_y - ROW_GAP - y0
 
 
 def layout(header: dict, sections: list[Node], aux: Node | None, width: float = 900) -> list[dict]:
     """header: {"panel", "title", "image" (opcional), "box" (painel opcional), "fields": [itens]}.
     Devolve todos os itens na ordem de tabulação."""
     y = MARGIN
-    # cabeçalho: logo à esquerda, título ao centro, quadro de dados à direita
-    box_w = 190 if header.get("fields") else 0
-    fields_h = len(header.get("fields") or []) * (FIELD_H + 4)
-    head_h = max(110, fields_h + 2 * PAD + 4)
+    # cabeçalho: logo à esquerda, título ao centro, quadro de dados à direita (com mais de 2 campos, em pares)
+    fields = header.get("fields") or []
+    pairs = len(fields) > 2
+    box_w = (300 if pairs else 190) if fields else 0
+    box_h = (math.ceil(len(fields) / 2) if pairs else len(fields)) * (FIELD_H + 6) + 14
+    head_h = max(110, box_h + PAD)
     _put(header["panel"], MARGIN, y, width, head_h)
     left = MARGIN + PAD
     if header.get("image"):
         _put(header["image"], left, y + (head_h - 80) / 2, 220, 80)
         left += 232
     right = MARGIN + width - PAD - (box_w + PAD if box_w else 0)
-    header["title"]["vlfontsize"] = _fmt(TITLE_FONT)
-    tw = min(right - left, len(header["title"].get("nmlabel") or "") * TITLE_FONT * 0.55 + 20)  # centralizado
-    _put(header["title"], left + (right - left - tw) / 2, y + (head_h - 40) / 2, tw, 40)
+    title = header["title"]
+    title["vlfontsize"] = _fmt(TITLE_FONT)
+    text_w = len(title.get("nmlabel") or "") * TITLE_FONT * 0.55
+    tw = min(right - left, text_w + 20)  # centralizado; quebra em linhas quando não cabe
+    th = math.ceil(text_w / max(tw - 20, 1)) * TITLE_FONT * 1.4
+    _put(title, left + (right - left - tw) / 2, y + (head_h - th) / 2, tw, th)
     if box_w:
-        bx = MARGIN + width - PAD - box_w
-        _put(header["box"], bx, y + PAD / 2, box_w, head_h - PAD)
-        for i, it in enumerate(header["fields"]):
+        bx, by = MARGIN + width - PAD - box_w, y + (head_h - box_h) / 2
+        _put(header["box"], bx, by, box_w, box_h)
+        cw = (box_w - 30) / 2 if pairs else box_w - 20
+        for i, it in enumerate(fields):
+            r, c = divmod(i, 2) if pairs else (i, 0)
+            w = box_w - 20 if pairs and c == 0 and i == len(fields) - 1 else cw
             kind = {"14": "date", "15": "hour"}.get(it["fgtype"], "text")
-            _put(it, bx + 10, y + PAD / 2 + 8 + i * (FIELD_H + 4), _input_w(kind, box_w - 20), FIELD_H)
+            _put(it, bx + 10 + c * (cw + 10), by + 8 + r * (FIELD_H + 6), _input_w(kind, w), FIELD_H)
     y += head_h + SECTION_GAP
     for sec in sections:
         y += _place(sec, MARGIN, y, width) + SECTION_GAP
     if aux and aux.children:  # área auxiliar à direita, fora da área visível (padrão dos formulários reais)
         _place(aux, MARGIN + width + 60, MARGIN, 320)
-    ordered = [header["panel"], *filter(None, [header.get("image"), header["title"], header.get("box")]),
-               *header.get("fields", [])]
+    # camadas: seção embaixo, subgrupo e quadro por cima dela, campos, logo e título por cima de tudo
+    header["panel"]["nrzindex"] = "1"
+    for it in filter(None, [header.get("image"), title, *fields]):
+        it["nrzindex"] = "5"
+    if header.get("box"):
+        header["box"]["nrzindex"] = "2"
+    ordered = [header["panel"], *filter(None, [header.get("image"), title, header.get("box")]), *fields]
 
-    def walk(n: Node):
+    def walk(n: Node, depth: int):
+        for i, it in enumerate(n.items):
+            it["nrzindex"] = str(min(depth, 4) if n.kind == "group" and i == 0 else 5)
         ordered.extend(n.items)
         for c in n.children:
-            walk(c)
+            walk(c, depth + 1)
     for n in [*sections, *([aux] if aux and aux.children else [])]:
-        walk(n)
+        walk(n, 1)
     tab = 1
     for it in ordered:  # tabulação em ordem de leitura dentro de cada bloco
         if it.get("oidattributemodel") or it.get("fgtype") in ("23",):

@@ -7,6 +7,7 @@ SSO, MFA e servidores com cadeia TLS incompleta funcionam como no uso normal.
 import asyncio
 import base64
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from playwright.async_api import async_playwright
@@ -113,6 +114,38 @@ class Session:
         f = None if file is None else {"field": file[0], "name": file[1], "b64": base64.b64encode(file[2]).decode()}
         return await self.page.evaluate(_FETCH, {"method": method, "path": path, "json": json, "form": form,
                                                  "file": f, "binary": binary, "headers": headers})
+
+    @asynccontextmanager
+    async def legacy_frame(self, path: str):
+        """Carrega uma tela legada do SE num iframe invisível da própria página do MCP, sem abrir aba ou janela.
+
+        Devolve (frame, mensagens): alertas e confirmações da tela são aceitos e guardados em mensagens só
+        durante o uso. O iframe é removido no fim, mesmo com erro.
+        """
+        if not self.page or self.page.is_closed():
+            raise NotLoggedIn("navegador do SE Suite não está aberto: use se_login")
+        msgs = []
+
+        def on_dialog(d):  # alert sem resposta trava a tela
+            msgs.append(d.message)
+            asyncio.ensure_future(d.accept())
+        self.page.on("dialog", on_dialog)
+        try:
+            # fora da tela e invisível: nada aparece para o usuário e a tela não rouba o foco
+            el = await self.page.evaluate_handle("""() => document.body.appendChild(Object.assign(
+                document.createElement('iframe'), {style: 'position:fixed;left:-20000px;top:0;width:1280px;'
+                + 'height:900px;border:0;visibility:hidden'}))""")
+            try:
+                frame = await el.content_frame()
+                await frame.goto(f"{self.base_url}{path}", wait_until="domcontentloaded")
+                yield frame, msgs
+            finally:
+                try:
+                    await asyncio.wait_for(el.evaluate("f => f.remove()"), 10)
+                except Exception:  # página principal navegando ou fechada
+                    pass
+        finally:
+            self.page.remove_listener("dialog", on_dialog)
 
     async def logged_in(self) -> bool:
         r = await self.request("GET", "/softexpert/rest-read/v1/process/import/check")

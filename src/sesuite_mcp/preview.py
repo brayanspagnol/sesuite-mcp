@@ -11,32 +11,55 @@ from .formats import seform
 LIMIT_X = 1400  # além disso ficam os itens auxiliares escondidos
 
 CSS = """
-body{margin:0;background:#eef1f4;font:12px Arial,Helvetica,sans-serif;color:#333}
+body{margin:0;background:#e9edf1;font:12px "Open Sans","Noto Sans",Arial,sans-serif;color:#333}
 .canvas{position:relative;margin:16px;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.15)}
 .it{position:absolute;box-sizing:border-box;overflow:hidden}
-.panel{border:1px solid #c9d1d9;border-radius:4px}
-.panel>.legend{position:absolute;top:-1px;left:8px;padding:0 6px;background:#fff;font-weight:bold;color:#2f4f6f;transform:translateY(-50%)}
-.label{display:flex;align-items:center;font-weight:bold;color:#2f4f6f}
+.panel,.label{overflow:visible}
+.panel>.frame{position:absolute;left:0;right:0;bottom:0;top:0;border:1px solid #c9d1d9;border-radius:4px}
+.panel.lg>.frame{top:8px}
+.panel>.legend{position:absolute;top:0;left:8px;padding:0 4px;background:#fff;line-height:16px;white-space:nowrap}
+.label{line-height:1.35}
 .field>.cap{height:16px;line-height:16px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
-.field>.box{position:absolute;left:0;right:0;bottom:0;top:17px;border:1px solid #b7c0c8;border-radius:3px;background:#fff}
-.req>.cap:after{content:' *';color:#c62828}
-.date{overflow:visible}.date>.box:after{content:'\\1F4C5';position:absolute;right:-30px;top:2px;font-size:12px}
+.field>.box{position:absolute;left:0;right:0;bottom:0;top:17px;border:1px solid #9fb3c8;border-radius:2px;background:#fff}
+.ta>.box{top:18px;overflow:hidden}
+.ta>.box:after{content:'0/4000';position:absolute;left:0;right:0;bottom:0;height:15px;line-height:15px;background:#eceff2;border-top:1px solid #d5dbe1;font-size:10px;text-align:right;padding-right:4px;color:#777}
+.ro>.box{background:#eceff2}
+.rq{color:#c62828;font-style:normal}.hl{color:#1f6fb2;font-style:normal;font-size:11px}
+.date{overflow:visible}.date>.cap{width:calc(100% + 36px)}.date>.box:after{content:'\\1F4C5';position:absolute;right:-30px;top:2px;font-size:12px}
 .list>.box:after{content:'\\25BE';position:absolute;right:6px;top:2px}
-.check,.radio{display:flex;align-items:center;gap:5px}
-.check:before{content:'';width:12px;height:12px;border:1px solid #8a959f;border-radius:2px;flex:none}
-.radio:before{content:'';width:12px;height:12px;border:1px solid #8a959f;border-radius:50%;flex:none}
-.button{display:flex;align-items:center;justify-content:center;background:#2f6fa7;color:#fff;border-radius:3px;font-weight:bold}
+.check,.radio{display:flex;align-items:center;gap:5px;white-space:nowrap}
+.check:before{content:'';width:12px;height:12px;border:1px solid #8a959f;border-radius:2px;flex:none;background:#fff}
+.radio:before{content:'';width:12px;height:12px;border:1px solid #8a959f;border-radius:50%;flex:none;background:#fff}
+.ro.check:before,.ro.radio:before{background:#e4e8ec;border-color:#b8c2cc}
+.on.radio:before{background:radial-gradient(#1f6fb2 0 3px,#fff 4px)}.on.check:before{background:#1f6fb2}
+.button{display:flex;align-items:center;justify-content:center;background:#e8e8e8;border:1px solid #999;border-radius:3px}
 .grid{border:1px solid #b7c0c8;background:repeating-linear-gradient(#fff 0 22px,#f3f5f7 22px 44px)}
 .other{border:1px dashed #b7c0c8;color:#888;display:flex;align-items:center;justify-content:center}
+.themed .panel>.frame{border-color:#d3dde7;border-radius:8px;box-shadow:0 1px 3px rgba(16,42,67,.08)}
+.themed .panel>.legend{color:#1f4e79;font-weight:bold;padding:0 6px}
+.themed .panel.sec>.legend{background:#1f4e79;color:#fff;font-size:11px;line-height:14px;padding:3px 12px;border-radius:4px;text-transform:uppercase;letter-spacing:.6px}
+.themed .panel.sec.lg>.frame{top:10px}
+.themed .panel.head>.frame{border-top:4px solid #1f4e79}
+.themed .panel.hbox>.frame{background:#f5f8fb;box-shadow:none}
+.themed .label,.themed .field>.cap,.themed .check,.themed .radio{color:#334e68}
+.themed .title{color:#102a43;font-weight:600}
+.themed .field>.box{border-color:#bccad6;border-radius:4px}
+.themed .ro>.box{background:#eef2f6;border-color:#d9e2ec}
+.themed .status>.box{background:#e3effb;border-color:#9fc3e7;border-radius:12px}
+.themed .button{background:#1f6fb2;border:1px solid #185a91;color:#fff;font-weight:bold;border-radius:4px;box-shadow:0 1px 2px rgba(16,42,67,.2)}
 """
 
-_FIELD = {seform.TEXT: "", seform.TEXTAREA: "", seform.DATE: "date", seform.SELECT: "list", "18": "list",
+_FIELD = {seform.TEXT: "", seform.TEXTAREA: "ta", seform.DATE: "date", seform.SELECT: "list", "18": "list",
           "15": "", "24": "", "27": ""}
+_PANEL = {"secCabecalho": " head", "secDadosCabecalho": " hbox"}
 
 
 def form_html(doc: dict, title: str | None = None) -> str:
+    """Com o botão cssTema no formulário, desenha com o tema (THEME_CSS) que a regra {"theme": true} aplica."""
     F = doc["form"]
     rev = next(iter(F["formData"].values()))
+    attrs = {a["oidattrmodel"]: a for a in F["AttListData"].values()}
+    themed = any(it.get("idstruct") == "cssTema" for it in F["itemList"].values())
     num = lambda it, k: float(it.get(k) or 0)
     items = [it for it in F["itemList"].values() if num(it, "vlposx") < LIMIT_X and it.get("fghidden") != "1"]
     width = max((num(i, "vlposx") + num(i, "vlwidth") for i in items), default=800) + 15
@@ -44,20 +67,29 @@ def form_html(doc: dict, title: str | None = None) -> str:
     out = []
     # seções primeiro (fundo), depois o resto por ordem de camada
     for it in sorted(items, key=lambda i: (i["fgtype"] != seform.PANEL, int(i.get("nrzindex") or 0))):
-        t, label = it["fgtype"], html.escape(it.get("nmlabel") or "")
+        t, label, ident = it["fgtype"], html.escape(it.get("nmlabel") or ""), it.get("idstruct") or ""
         style = (f"left:{num(it, 'vlposx'):.0f}px;top:{num(it, 'vlposy'):.0f}px;"
                  f"width:{num(it, 'vlwidth'):.0f}px;height:{num(it, 'vlheight'):.0f}px")
-        req = " req" if it.get("fgrequired") == "1" else ""
-        if t == seform.PANEL:
-            out.append(f'<div class="it panel" style="{style}">' + (f'<span class="legend">{label}</span>' if label else "") + "</div>")
+        a = attrs.get(it.get("oidattributemodel") or "") or {}
+        on = a.get("fgdefaultvalue") == "1" or (it.get("nmvalue") or "x") == a.get("bndefaultvalue")  # valor padrão
+        cls = (" req" if it.get("fgrequired") == "1" else "") + (" ro" if it.get("fgenabled") == "2" else "") + \
+            (" status" if ident == "status" else "") + (" on" if on else "")
+        marks = (' <i class="rq">*</i>' if it.get("fgrequired") == "1" else "") + \
+            (' <i class="hl">&#9432;</i>' if a.get("dshelp") else "")
+        if t == seform.PANEL:  # a borda do quadro passa no meio da legenda, como no fieldset do SE
+            kind = (" lg" if label else "") + (" sec" if ident.startswith("sec") else "") + _PANEL.get(ident, "")
+            out.append(f'<div class="it panel{kind}" style="{style}"><div class="frame"></div>' +
+                       (f'<span class="legend">{label}</span>' if label else "") + "</div>")
         elif t == seform.LABEL:  # o SE usa a fonte do item (título grande, instruções em 12)
-            out.append(f'<div class="it label" style="{style};font-size:{num(it, "vlfontsize") or 12:.0f}px">{label}</div>')
+            kind = " title" if ident == "lblTitulo" else ""
+            out.append(f'<div class="it label{kind}" style="{style};font-size:{num(it, "vlfontsize") or 12:.0f}px">{label}</div>')
         elif t in _FIELD:
-            out.append(f'<div class="it field {_FIELD[t]}{req}" style="{style}"><div class="cap">{label}</div><div class="box"></div></div>')
+            out.append(f'<div class="it field {_FIELD[t]}{cls}" style="{style}"><div class="cap">{label}{marks}</div>'
+                       '<div class="box"></div></div>')
         elif t == seform.CHECKBOX:
-            out.append(f'<div class="it check{req}" style="{style}">{label}</div>')
+            out.append(f'<div class="it check{cls}" style="{style}">{label}{marks}</div>')
         elif t == seform.RADIO:
-            out.append(f'<div class="it radio{req}" style="{style}">{label}</div>')
+            out.append(f'<div class="it radio{cls}" style="{style}">{label}</div>')
         elif t == seform.BUTTON:
             out.append(f'<div class="it button" style="{style}">{label}</div>')
         elif t == seform.GRID:
@@ -66,7 +98,8 @@ def form_html(doc: dict, title: str | None = None) -> str:
             out.append(f'<div class="it other" style="{style}">{label or "tipo " + t}</div>')
     name = html.escape(title or f"{rev.get('idform')} - {rev.get('nmform')}")
     return (f"<!doctype html><html><head><meta charset='utf-8'><title>{name}</title><style>{CSS}</style></head>"
-            f"<body><div class='canvas' style='width:{width:.0f}px;height:{height:.0f}px'>{''.join(out)}</div></body></html>")
+            f"<body><div class='canvas{' themed' if themed else ''}' style='width:{width:.0f}px;height:{height:.0f}px'>"
+            f"{''.join(out)}</div></body></html>")
 
 
 _PROC_STYLE = {"1": "act", "5": "start", "34": "end", "8": "gw", "9": "gw", "23": "evt", "22": "evt", "40": "link",
@@ -105,27 +138,40 @@ def process_html(doc: dict, scale: float = 1.0) -> str:
                 svg.append(f'<polyline points="{" ".join(f"{x},{y}" for x, y in pts)}" fill="none" stroke="#555" '
                            f'stroke-width="1.5" marker-end="url(#a)"/>')
                 label = f.get("nmflow") or f.get("idflow")
-                if label:
-                    mx, my = pts[len(pts) // 2 - 1]
-                    svg.append(f'<text x="{mx + 4}" y="{my - 4}" fill="#1f4e79" font-size="11">{html.escape(label)}</text>')
+                if label and f.get("fglabelhide") == "2":  # o SE só mostra o rótulo com fglabelhide 2
+                    lx, ly = xy(f["nmpositionlabel"]) if f.get("nmpositionlabel") else pts[len(pts) // 2 - 1]
+                    svg.append(f'<text x="{lx}" y="{ly + 11}" fill="#1f4e79" font-size="11">{html.escape(label)}</text>')
         for n in nodes.values():
             x, y, w, h = boxes[n["cdstruct"]]
             kind = _PROC_STYLE.get(n["fgtype"], "act")
             name = html.escape(n.get("nmactivity") or n.get("idstruct") or "")
+            fill, stroke = n.get("nmcolor"), n.get("nmbordercolor")
+            sw = float(n.get("nrbordersize") or 1.5) or 0
+            cx, cy = x + w / 2, y + h / 2
             if kind == "act":
-                svg.append(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="8" fill="{n.get("nmcolor") or "#cfe8f7"}" '
-                           f'stroke="#5b7083"/><foreignObject x="{x}" y="{y}" width="{w}" height="{h}"><div xmlns='
-                           f'"http://www.w3.org/1999/xhtml" style="display:flex;align-items:center;justify-content:center;'
-                           f'height:100%;text-align:center;font:11px Arial;padding:2px">{name}</div></foreignObject>')
-            elif kind == "gw":
-                cx, cy = x + w / 2, y + h / 2
-                svg.append(f'<polygon points="{cx},{y} {x + w},{cy} {cx},{y + h} {x},{cy}" fill="#f9c590" stroke="#cb7000"/>'
-                           f'<text x="{cx}" y="{y - 4}" text-anchor="middle" font-size="11">{name}</text>')
+                svg.append(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="8" fill="{fill or "#cfe8f7"}" '
+                           f'stroke="{stroke or "#5b7083"}" stroke-width="{sw}"/><foreignObject x="{x}" y="{y}" width="{w}" '
+                           f'height="{h}"><div xmlns="http://www.w3.org/1999/xhtml" style="display:flex;align-items:center;'
+                           f'justify-content:center;height:100%;text-align:center;font:11px Arial;padding:2px">{name}</div>'
+                           f'</foreignObject>')
+                continue
+            if kind == "gw":
+                svg.append(f'<polygon points="{cx},{y} {x + w},{cy} {cx},{y + h} {x},{cy}" fill="{fill or "#f9c590"}" '
+                           f'stroke="{stroke or "#cb7000"}" stroke-width="{sw}"/>')
             else:
                 color = {"start": "#c8f0c8", "end": "#f5c2c2", "evt": "#fff3c4", "link": "#e3e3e3"}[kind]
-                svg.append(f'<circle cx="{x + w / 2}" cy="{y + h / 2}" r="{min(w, h) / 2}" fill="{color}" stroke="#666" '
-                           f'stroke-width="{3 if kind == "end" else 1.5}"/><text x="{x + w / 2}" y="{y + h + 13}" '
-                           f'text-anchor="middle" font-size="10">{name}</text>')
+                svg.append(f'<circle cx="{cx}" cy="{cy}" r="{min(w, h) / 2}" fill="{fill or color}" '
+                           f'stroke="{stroke or "#666"}" stroke-width="{3 if kind == "end" else sw}"/>')
+                if kind == "link":  # seta do link: cheia no envio, vazada no recebimento
+                    svg.append(f'<polygon points="{cx - 9},{cy - 4} {cx + 1},{cy - 4} {cx + 1},{cy - 9} {cx + 10},{cy} '
+                               f'{cx + 1},{cy + 9} {cx + 1},{cy + 4} {cx - 9},{cy + 4}" stroke="#335" stroke-width="1.2" '
+                               f'fill="{"#335" if n["fgtype"] == "40" else "#fff"}"/>')
+            # rótulo como no SE: largura nmsizelabel, acima (13), dentro (9) ou abaixo (11)
+            lw, pos = float(n.get("nmsizelabel") or 100), n.get("fgposlabel")
+            ly, va = (y - 64, "flex-end") if pos == "13" else (cy - 30, "center") if pos == "9" else (y + h + 2, "flex-start")
+            svg.append(f'<foreignObject x="{cx - lw / 2}" y="{ly}" width="{lw}" height="62"><div xmlns="http://www.w3.org/1999/'
+                       f'xhtml" style="display:flex;align-items:{va};justify-content:center;height:100%;text-align:center;'
+                       f'font:11px Arial;line-height:13px">{name}</div></foreignObject>')
         svg.append("</svg>")
         out.append("".join(svg))
     return f"<!doctype html><html><head><meta charset='utf-8'></head><body style='margin:0'>{''.join(out)}</body></html>"

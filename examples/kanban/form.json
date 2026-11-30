@@ -1,0 +1,216 @@
+{
+ "idform": "ZZTCLAUDEKB",
+ "name": "Kanban de demandas",
+ "table": "zztclaudekb",
+ "width": 900,
+ "header_fields": [
+  {
+   "id": "numcard",
+   "label": "Nº do card",
+   "readonly": true
+  },
+  {
+   "id": "dtabertura",
+   "label": "Data de abertura",
+   "type": "date",
+   "readonly": true
+  },
+  {
+   "id": "status",
+   "label": "Status",
+   "readonly": true,
+   "help": "Etapa atual do card no quadro"
+  }
+ ],
+ "sections": [
+  {
+   "title": "Card",
+   "id": "secCard",
+   "fields": [
+    {
+     "id": "titulo",
+     "label": "Título",
+     "required": true,
+     "size": "l"
+    },
+    {
+     "id": "solicitante",
+     "label": "Solicitante",
+     "readonly": true,
+     "size": "s",
+     "help": "Preenchido com quem abriu o card"
+    },
+    {
+     "id": "area",
+     "label": "Área",
+     "size": "s"
+    },
+    {
+     "id": "tipo",
+     "label": "Tipo",
+     "type": "radio",
+     "required": true,
+     "size": "l",
+     "options": [
+      "Melhoria",
+      "Bug",
+      "Tarefa",
+      "Suporte"
+     ]
+    },
+    {
+     "id": "prioridade",
+     "label": "Prioridade",
+     "type": "radio",
+     "required": true,
+     "size": "l",
+     "options": [
+      "Baixa",
+      "Média",
+      "Alta",
+      "Urgente"
+     ],
+     "default": "Média"
+    },
+    {
+     "id": "descricao",
+     "label": "Descrição detalhada",
+     "type": "textarea",
+     "required": true,
+     "height": 100
+    }
+   ]
+  },
+  {
+   "title": "Histórico de movimentações",
+   "id": "secHistorico",
+   "fields": [
+    {
+     "id": "historico",
+     "label": "Movimentações (data, etapa e usuário)",
+     "type": "textarea",
+     "readonly": true,
+     "height": 110
+    }
+   ]
+  },
+  {
+   "title": "Planejamento",
+   "id": "secPlanejamento",
+   "fields": [
+    {
+     "id": "estimativa",
+     "label": "Estimativa (horas)",
+     "type": "number",
+     "decimals": 2,
+     "size": "xs"
+    },
+    {
+     "id": "prazo",
+     "label": "Prazo",
+     "type": "date",
+     "size": "xs"
+    },
+    {
+     "type": "note",
+     "text": "Estime o esforço e o prazo antes de priorizar. Cards urgentes vão direto para Em andamento.",
+     "size": 8
+    },
+    {
+     "id": "obsplanejamento",
+     "label": "Observações do planejamento",
+     "type": "textarea",
+     "height": 70
+    }
+   ]
+  },
+  {
+   "title": "Execução",
+   "id": "secExecucao",
+   "fields": [
+    {
+     "id": "responsavel",
+     "label": "Responsável",
+     "readonly": true,
+     "size": "l",
+     "help": "Preenchido com quem inicia o card"
+    },
+    {
+     "id": "dtinicio",
+     "label": "Data de início",
+     "type": "date",
+     "readonly": true
+    },
+    {
+     "id": "bloqueado",
+     "label": "Bloqueado",
+     "type": "checkbox"
+    },
+    {
+     "id": "andamento",
+     "label": "Andamento",
+     "type": "textarea",
+     "size": "l",
+     "height": 90,
+     "newline": true
+    },
+    {
+     "id": "motivobloqueio",
+     "label": "Motivo do bloqueio",
+     "type": "textarea",
+     "size": "l",
+     "height": 90
+    },
+    {
+     "id": "matresponsavel",
+     "label": "Matrícula do responsável",
+     "hidden": true
+    }
+   ]
+  },
+  {
+   "title": "Conclusão",
+   "id": "secConclusao",
+   "fields": [
+    {
+     "id": "dtconclusao",
+     "label": "Data de conclusão",
+     "type": "date",
+     "readonly": true,
+     "size": "s"
+    },
+    {
+     "id": "solucao",
+     "label": "Solução aplicada",
+     "type": "textarea",
+     "size": 9,
+     "height": 80
+    }
+   ]
+  },
+  {
+   "title": "Revisão",
+   "id": "secRevisao",
+   "fields": [
+    {
+     "id": "resultadorevisao",
+     "label": "Resultado",
+     "type": "radio",
+     "size": "s",
+     "options_columns": 1,
+     "options": [
+      "Aprovado",
+      "Reprovado"
+     ]
+    },
+    {
+     "id": "comentrevisor",
+     "label": "Comentário do revisor",
+     "type": "textarea",
+     "size": 9,
+     "height": 80
+    }
+   ]
+  }
+ ]
+}

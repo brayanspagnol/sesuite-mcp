@@ -27,10 +27,14 @@ execução.
 ```
 
 - **Cabeçalho**: o logo vem do formulário-modelo (item de imagem ligado ao arquivo-modelo do ambiente), o título
-  fica centralizado e os campos de `header_fields` (número, data, hora) ficam num quadro à direita.
+  fica centralizado e os campos de `header_fields` (número, data, status) ficam num quadro à direita: até 2
+  empilhados, mais que isso em pares. Ids reservados: `secCabecalho`, `secDadosCabecalho`, `lblTitulo`,
+  `secAuxiliar`, `cssTema`.
 - **Seções**: um quadro com título por assunto, na largura toda (900 px por padrão, `width` de 600 a 1400).
 - **Grade de 12 colunas**: os campos entram da esquerda para a direita e quebram a linha quando não cabem.
-  Cada linha tem 40 px (rótulo + caixa) e 10 px de espaço.
+  Cada linha tem 40 px (rótulo + caixa) e 10 px de espaço. A linha sempre fecha as 12 colunas: texto,
+  texto longo, opções, nota e subgrupo crescem para ocupar a sobra; número, data e caixa de seleção não. Data
+  tem no mínimo 125 px.
 - **Subgrupos** (`type: "group"`): quadros dentro da seção, lado a lado conforme o `size`; os da mesma linha
   ficam com a mesma altura.
 - **Área auxiliar**: campos com `"hidden": true` vão para um quadro oculto à direita da área visível, como nos
@@ -75,17 +79,34 @@ Os formulários grandes usam CSS próprio para destacar legendas, títulos e bot
 {"on": "carregar", "then": {"theme": true}}
 ```
 
-injeta o CSS no botão oculto `cssTema` (criado por `se_build_form`): legendas em azul e negrito, quadros com
-cantos arredondados, botões azuis e foco destacado nos campos.
+injeta o CSS no botão oculto `cssTema` (criado por `se_build_form`): título de seção numa faixa azul,
+subgrupos com legenda azul, cabeçalho com barra no topo, campos só leitura em cinza claro, o campo `status`
+como selo, anel de foco nos campos e botões azuis.
+
+## Propriedades dos campos
+
+Todas vistas em formulários reais e aceitas pelo import:
+
+| Propriedade | Efeito |
+|---|---|
+| `"readonly": true` | Campo só leitura (use nos preenchidos por regra: número, datas automáticas, histórico) |
+| `"help": "texto"` | Dica, mostrada como ícone ao lado do rótulo |
+| `"default": ...` | Valor inicial (texto, número, caixa de seleção, opção pelo texto); data e hora pedem regra |
+| `"decimals": 1-6` | Número com casas decimais |
+| `"options_columns": n` | Opções distribuídas em n colunas (sem isso, em linha quando cabem) |
+| `"font": 10-36` | Fonte de uma nota (título de bloco) |
+
+Não existem no formato do SE, por isso ficam de fora: tamanho máximo do texto, rótulo à esquerda, máscara e
+cor por seção (só por CSS).
 
 ## Exemplo completo (padrão "chamado operacional")
 
 ```json
 {
  "header_fields": [
-  {"id": "numsolicitacao", "label": "Nº da solicitação"},
-  {"id": "dtabertura", "label": "Data de abertura", "type": "date"},
-  {"id": "hrabertura", "label": "Hora", "type": "hour"}
+  {"id": "numsolicitacao", "label": "Nº da solicitação", "readonly": true},
+  {"id": "dtabertura", "label": "Data de abertura", "type": "date", "readonly": true},
+  {"id": "status", "label": "Status", "readonly": true}
  ],
  "sections": [
   {"title": "Solicitante", "fields": [
@@ -123,8 +144,8 @@ Regras que completam o exemplo (`se_form_rules`):
 
 ```json
 [
- {"on": "carregar", "then": {"theme": true, "fill": {"numsolicitacao": {"from": "instancia"}},
-                             "disable": ["secDadosCabecalho"]}},
+ {"on": "carregar", "then": {"theme": true, "fill": {"status": {"from": "etapa_nome"}},
+                             "fill_once": {"numsolicitacao": {"from": "instancia"}, "dtabertura": {"from": "hoje"}}}},
  {"on": "carregar", "when": {"step": "Abertura"}, "then": {"hide": ["secTratativa"]}},
  {"on": "alterar", "field": "categoria", "when": {"field": "categoria", "equals": "Frota"},
   "then": {"enable": ["grpFrota"]}, "else": {"disable": ["grpFrota"]}}

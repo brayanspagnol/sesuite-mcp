@@ -52,6 +52,8 @@ fórmula só, que substitui a anterior daquele evento.
 | `{"field": "X", "in": ["a", "b"]}` / `"not_in"` | está / não está na lista |
 | `{"field": "X", "empty": true}` | vazio (`false` = preenchido) |
 | `{"field": "X", "checked": true}` | caixa de seleção marcada |
+| `{"field": "Prazo", "before": "hoje"}` / `"after"` | data preenchida e anterior / posterior a hoje (ou a `{"field": "OutraData"}`) |
+| `{"field": "Valor", "gt": 0}` / `"lt"` | número preenchido e maior / menor que o valor |
 | `{"step": "Triagem"}` ou `{"step": ["A", "B"]}` | etapa atual do workflow |
 | `{"all": [...]}` / `{"any": [...]}` | todas / alguma das condições |
 
@@ -67,14 +69,63 @@ fórmula só, que substitui a anterior daquele evento.
 | `show` / `hide` | campos, seções ou botões | exibe / oculta (ocultar também tira a obrigatoriedade) |
 | `clear` | campos ou seções | limpa o valor |
 | `fill` | `{"Campo": valor}` | preenche: texto, `{"field": "Outro"}` ou `{"from": ...}` |
+| `fill_once` | `{"Campo": valor}` | preenche só se o campo estiver vazio (não sobrescreve o que já foi gravado) |
+| `append` | `{"Campo": [partes]}` | acrescenta uma linha ao fim de um texto longo (histórico); partes são textos e `{"from"/"field"}` |
 | `text` | `{"idDoRotulo": valor}` | troca o texto (ou HTML) de um rótulo |
 | `alert` | mensagem | mostra um aviso |
 | `run` | botões | executa a regra de clique do botão (sub-rotina) |
 | `theme` | `true` | aplica o tema visual (legendas e botões azuis); veja [DESIGN.md](DESIGN.md) |
 
-Valores de `from`: `usuario` (nome do usuário logado), `usuario_login`, `iniciador` (nome), `iniciador_login`,
-`etapa` (identificador da etapa atual), `etapa_nome`, `instancia` (identificador da instância),
-`titulo` (título da instância) e `hoje`.
+Valores de `from`: `usuario` (nome do usuário logado), `usuario_login`, `usuario_matricula`, `iniciador`
+(nome), `iniciador_login`, `iniciador_matricula`, `etapa` (identificador da etapa atual), `etapa_nome`,
+`instancia` (identificador da instância), `titulo` (título da instância), `hoje` (data de hoje, para campo
+de data) e `agora` (data e hora em texto, `DD/MM/AAAA hh:mm:ss`, para campo de texto e histórico).
+
+Na mesma regra, as ações de seção vêm antes das de campo: `{"disable": ["secX"], "enable": ["campoDaSecX"]}`
+deixa a seção bloqueada e o campo liberado.
+
+### Matriz por etapa
+
+Em vez de uma regra por etapa, descreva o que cada etapa edita, **na ordem do processo**:
+
+```json
+{"stages": {
+   "Abertura":   {"edit": ["secSolicitacao"]},
+   "Triagem":    {"edit": ["secTriagem"], "require": ["prioridade", "prazo"]},
+   "Atendimento": {"edit": ["secAtendimento", "secConclusao"]},
+   "Validação":  {}},
+ "readonly_others": true, "hide_future": true}
+```
+
+Vira parte da regra `carregar` (na posição em que aparece na lista):
+
+- primeiro, todas as seções da matriz ficam só leitura (vale também fora das etapas, ex.: consulta depois do fim);
+- na etapa atual, o que ela edita fica habilitado e visível; o das etapas anteriores fica só leitura, visível
+  e opcional; o das etapas seguintes fica oculto e opcional (`hide_future: false` mantém visível);
+- `require` torna obrigatórios campos da etapa; dentro das seções que a etapa edita valem também os
+  obrigatórios do formulário;
+- campos marcados só leitura no formulário (`"readonly": true` no `se_build_form`) voltam a ser bloqueados
+  depois (habilitar a seção libera tudo nela);
+- `readonly_others: false` não bloqueia as outras etapas (só oculta as seguintes).
+
+Ajustes finos vêm em regras `carregar` depois da matriz, que valem por cima dela, por exemplo mostrar o
+parecer da revisão quando o card volta reprovado:
+`{"on": "carregar", "when": {"all": [{"step": "Execução"}, {"field": "parecer", "empty": false}]}, "then": {"show": ["secRevisao"]}}`.
+
+### Preencher uma vez, histórico e validação
+
+```json
+[
+  {"on": "carregar", "then": {"fill_once": {"dtabertura": {"from": "hoje"}, "solicitante": {"from": "iniciador"}}}},
+  {"on": "carregar", "when": {"step": "Execução"}, "then": {"fill_once": {"dtinicio": {"from": "hoje"}}}},
+  {"on": "salvar", "then": {"append": {"historico": [{"from": "agora"}, " - ", {"from": "etapa"}, " - ", {"from": "usuario"}]}}},
+  {"on": "alterar", "field": "prazo", "when": {"field": "prazo", "before": "hoje"},
+   "then": {"alert": "O prazo não pode ser anterior a hoje.", "clear": ["prazo"]}}
+]
+```
+
+O histórico na regra `salvar` ganha uma linha a cada ação executada na etapa (o `salvar` roda antes de cada
+ação do workflow) e também quando alguém só salva o formulário.
 
 A regra `salvar` roda antes de gravar, mas o SE ignora o resultado dela no workflow: serve para preencher
 campos ou avisar, não para impedir. Para impedir que a etapa avance sem um dado, torne o campo obrigatório
@@ -120,8 +171,10 @@ Regras que o compilador cobra:
 - crie antes do primeiro `SE` as variáveis usadas depois dele;
 - não use nome de função como variável (por exemplo `hoje`);
 - os valores de preenchimento do `ACAO` têm que ser variáveis;
-- datas são preenchidas como texto `'AAAA-MM-DD'`;
+- campo de data recebe uma variável com `HOJE()` ou um texto `'AAAA-MM-DD'`; `HOJE()` é uma data, não texto:
+  para escrever a data num texto, monte com `DIA`, `MES` e `ANO` (veja abaixo);
 - funções não podem ser aninhadas (`ANO(HOJE())` não compila): use variáveis intermediárias;
+- texto se junta com `+` (`t = id + ' - ' + nome`); `'\n'` dentro do texto é quebra de linha;
 - algumas funções recebem o **nome** da opção, não o número (o número compila no editor, mas quebra o
   compilador do servidor): `ATIVIDADE('Identificador')`, `INICIADOR('Login')`, operações de seção por nome.
 
@@ -140,6 +193,11 @@ Regras que o compilador cobra:
 | `INICIADOR('Login'\|'Matrícula'\|'Nome')`, `SOLICITANTE(...)` | iniciador, solicitante |
 | `IDENTIFICADORSESUITE()`, `TITULOPROCESSO()` | identificador e título da instância |
 | `ALERT('msg')`, `CONFIRM('msg')` | mensagens |
+| `HOJE()`, `HORASERVIDOR()` | data de hoje (data) e hora do servidor (texto `hh:mm:ss`) |
+| `DIA(d)`, `MES(d)`, `ANO(d)` | partes de uma data, como número |
+| `ANTES(a;b)`, `DEPOIS(a;b)`, `DATAIGUAL(a;b)` | compara datas; devolve `VERDADEIRO`/`FALSO` |
+| `DIASENTRE(a;b)` | dias entre duas datas |
+| `TEXTOPARANUMERO(t)` | texto do campo em número, para comparar com `<` e `>` |
 | `QUERYEXECUTE('consulta';'campo=coluna, ...')` | roda uma consulta do formulário e preenche campos |
 
 Operações de `ACAOGRUPO` / `ACAOITEMGRAFICO`, sempre pelo nome: `Habilitar`, `Desabilitar`, `Requerido`,
@@ -157,7 +215,17 @@ Num formulário grande de chamado operacional (cerca de 230 regras) aparecem:
   campos auxiliares (categoria, tipo) que outras regras usam.
 
 - **Comportamento por etapa**: uma regra `carregar` lê `ATIVIDADE('Identificador')` e, para cada etapa, mostra a seção
-  daquela etapa, bloqueia as anteriores e define os obrigatórios.
+  daquela etapa, bloqueia as anteriores e define os obrigatórios. Cada seção recebe o estado completo:
+  `ACAOGRUPO('secX';'Habilitar,Exibir';'')` (etapa atual), `'Desabilitar,Não requerido,Exibir'` (anteriores),
+  `'Desabilitar,Ocultar'` (seguintes), sempre com o `ACAOITEMGRAFICO` correspondente. É o que a matriz gera.
+- **Preencher uma vez**: `v = VALORCAMPO(...)` + `SE(v = '')` antes de preencher número, data de abertura ou
+  código do formulário, para não sobrescrever ao reabrir.
+- **Validar data**: `hj = HOJE()`, `d = VALORCAMPO(...)`, `r = ANTES(d;hj)`, `SE(r = VERDADEIRO)` →
+  `ALERT` e limpa o campo (posição "limpar" do `ACAO`).
+- **Data em texto**: `DIA`/`MES`/`ANO` de `HOJE()`, zero à esquerda com `SE(dia < 10) dia = '0' + dia`, e
+  `dia + '/' + mes + '/' + ano`; a hora vem de `HORASERVIDOR()`.
+- **Textos montados**: `+` junta campos, identificador da instância e usuário (`id + ' - ' + nome`); `'\n'`
+  separa linhas num texto longo.
 - **Botões ocultos como sub-rotinas**: lógica repetida fica na regra de clique de um botão oculto e é chamada
   com `EXECUTESCRIPT` a partir de outras regras.
 - **Aviso ao salvar**: a regra `salvar` confere combinações de campos e avisa o usuário.
