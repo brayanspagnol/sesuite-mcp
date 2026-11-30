@@ -49,12 +49,29 @@ def process_markdown(doc: dict) -> str:
         forms = {k: [x["idform"] + " - " + x["nmform"] for x in v] for k, v in P["formAssocList"].items()}
         lanes = {k: v["nmlane"] for k, v in P["laneList"].items()}
         teams = {k: f"{v.get('idteam')} - {v.get('nmteam')}" for k, v in (P.get("teamList") or {}).items()}
-        status = {k: f"{v.get('idrevisionstatus')} - {v.get('nmrevisionstatus')}" for k, v in P.get("revisionstatusList", {}).items()}
+        rs = P.get("revisionstatusList") or {}
+        if isinstance(rs, list):  # alguns exports trazem a lista em vez do dicionário por código
+            rs = {str(x.get("cdrevisionstatus")): x for x in rs}
+        status = {k: f"{v.get('idrevisionstatus')} - {v.get('nmrevisionstatus')}" for k, v in rs.items()}
 
         out += [f"# {meta['idactivity']} - {meta['nmactivity']}", ""]
         if meta.get("txactivity"):
             out += [meta["txactivity"], ""]
-        out += ["## Raias", "", *[f"- {n}" for n in lanes.values()], "", "## Etapas", ""]
+        pd = P["processData"]
+        pp, pr = pd.get("pmprocess") or {}, pd.get("pmactrevision") or {}
+
+        def holder(ctrl, team, dept):  # 7 = equipe, 3 = área (códigos vistos nos processos reais)
+            if ctrl == "7":
+                return f"equipe {teams.get(str(team), team)}" if team else "equipe (não definida)"
+            return f"área {dept}" if ctrl == "3" and dept else "não definido"
+        out += ["## Gestão e segurança", "",
+                f"- Gestor do workflow: {holder(pr.get('fgctrlwfmanager'), pr.get('cdteamwfmanager'), pr.get('cddeptwfmanager'))}",
+                f"- Responsável pelo processo: {holder(pp.get('fgctrlmanager'), pp.get('cdteammanager'), pp.get('cddeptmanager'))}",
+                "- Consulta das instâncias: " + ("lista de segurança do processo" if pr.get("fgmodelwfsecurity") == "1"
+                                                 else "definida na instância" + (" pelo iniciador" if pr.get("fgstartereditsecur") == "1" else "")),
+                f"- Lista de segurança: {'herdada do tipo de processo' if meta.get('fgusetypeaccess') == '1' else 'própria do processo'}"
+                " (quem inicia e quem vê não vão no arquivo exportado; confira no SE)", "",
+                "## Raias", "", *[f"- {n}" for n in lanes.values()], "", "## Etapas", ""]
         start = next((n for n in nodes.values() if n["fgtype"] == "5"), None)
         order, queue, seen = [], [start] if start else [], set()
         while queue:  # percorre o fluxo a partir do início, na ordem em que as etapas acontecem
@@ -77,6 +94,11 @@ def process_markdown(doc: dict) -> str:
                     who += f" {teams.get(str(n['cdteam']), n['cdteam'])}"
                 out.append(f"- Identificador: `{n.get('idstruct')}`")
                 out.append(f"- Executor: {who}")
+                if str(n.get("qthours") or "0") not in ("0", ""):
+                    mins = int(float(n["qthours"]))
+                    out.append(f"- Prazo: {mins // 60} h" + (f" {mins % 60} min" if mins % 60 else ""))
+                if n.get("txactivity"):
+                    out.append(f"- Instruções: {n['txactivity']}")
                 if n.get("cdformulaexecutor"):  # executor trocado por fórmula ao habilitar a etapa
                     f = (P.get("formulaList") or {}).get(str(n["cdformulaexecutor"])) or {}
                     rel = (P.get("exportFormula") or {}).get("relationList") or {}

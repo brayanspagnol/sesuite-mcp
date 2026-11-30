@@ -48,7 +48,7 @@ THEME_CSS = (  # tema dos formulários gerados (ids do form_builder); sem aspas 
     "input.default,textarea.default{border:1px solid #bccad6!important;border-radius:4px!important}"
     "input[readonly],textarea[readonly],input:disabled,textarea:disabled{background:#eef2f6!important;"
     "color:#243b53!important;border-color:#d9e2ec!important}"
-    "#div_status input{background:#e3effb!important;color:#1f4e79!important;font-weight:bold;text-align:center;"
+    "#div_status input,input[label=Status],input[label=Situação]{background:#e3effb!important;color:#1f4e79!important;font-weight:bold;text-align:center;"
     "border:1px solid #9fc3e7!important;border-radius:12px!important}"
     "input:focus,textarea:focus,select:focus{border-color:#1f6fb2!important;box-shadow:0 0 0 3px rgba(31,111,178,.18);"
     "outline:none}"

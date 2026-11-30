@@ -403,5 +403,29 @@
     "resultadorevisao"
    ]
   }
+ },
+ {
+  "on": "salvar",
+  "when": {
+   "all": [
+    {
+     "step": "Backlog"
+    },
+    {
+     "field": "prioridade",
+     "equals": "Urgente"
+    }
+   ]
+  },
+  "then": {
+   "fill": {
+    "responsavel": {
+     "from": "usuario"
+    },
+    "matresponsavel": {
+     "from": "usuario_matricula"
+    }
+   }
+  }
  }
 ]
