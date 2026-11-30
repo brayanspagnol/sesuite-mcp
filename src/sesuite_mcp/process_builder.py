@@ -240,6 +240,16 @@ class _Condition:
                 if c["checked"]:
                     return f"{v} = {VERDADEIRO}", f"(_se{v} == '1' || _se{v} == 'true')"
                 return f"{v} <> {VERDADEIRO}", f"(_se{v} != '1' && _se{v} != 'true')"
+            if "gt" in c or "lt" in c:  # o campo vem como texto: converte como os formulários reais (TEXTOPARANUMERO)
+                lim = c["gt"] if "gt" in c else c["lt"]
+                if isinstance(lim, bool) or not isinstance(lim, (int, float)):
+                    raise ValueError(f"decisão: 'gt'/'lt' comparam com um número: {c}")
+                op = ">" if "gt" in c else "<"
+                # o motor das decisões não tem o op.getTextToNumber das regras de formulário: converte aqui
+                # ("1500.00" do banco ou "1.500,00" da tela)
+                num = f"Number((/,/.test(_se{v}) ? String(_se{v}).replace(/\\./g, '').replace(',', '.') : _se{v}))"
+                return (f"({v} <> '' {E} {v} {op} {lim})",
+                        f"(_se{v} != '' && _se{v} != 'null' && {num} {op} {lim})")
             raise ValueError(f"decisão: condição do campo '{c['field']}' sem operador")
 
         t, j = expr(cond)

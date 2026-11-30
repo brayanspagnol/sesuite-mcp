@@ -100,8 +100,8 @@ def se_build_process(template_procx: str, form_seform: str, identifier: str, nam
     Decisão automática (gateway), que segue pelo valor dos campos do formulário:
     {"name": "Prioridade alta?", "decision": [{"name": "Sim", "when": {"field": "prioridade", "equals": "Alta"},
      "to": "Atendimento urgente"}, {"name": "Não", "to": "Atendimento normal"}]} (o último ramo, sem "when",
-    é o caminho padrão; condições como em se_form_rules: equals, not_equals, in, not_in, empty, checked, all, any;
-    em grupo de opções compare pelo texto da opção).
+    é o caminho padrão; condições como em se_form_rules: equals, not_equals, in, not_in, empty, checked, gt, lt
+    (números), all, any; em grupo de opções compare pelo texto da opção).
     Destinos: nome de outra etapa ou decisão, "@finalizado" ou "@cancelado". Executor padrão: o iniciador.
     Executor definido no formulário: {"field": "<campo com a matrícula>", "name": "Responsável",
     "fallback": {"team": "<equipe>"}} — a etapa vai para quem tem aquela matrícula (campo vazio: para o fallback)
