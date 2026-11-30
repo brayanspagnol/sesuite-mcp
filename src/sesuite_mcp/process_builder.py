@@ -602,11 +602,11 @@ class _Build:
             exportFormula=self.cond.export(T.get("cdproc")),
             teamList={t["cdteam"]: t for t in self.teams.values()},
             processFormList={self.form["oidform"]: {**copy.deepcopy(self.procform_tpl), **self.form}},
-            # do processo-modelo não vão: recursos (pessoas), entradas e saídas, atributos, SLA e o servidor de e-mail
+            # do processo-modelo não vão: recursos (pessoas), entradas e saídas, atributos, SLA, subprocessos e o e-mail
             # (este fica quando há aviso por e-mail, que sai por ele, como nos processos reais)
             resourceList={}, resourceValuesList={}, actresList={}, restypeList={}, actinoutList={}, inoutList={},
             inouttypeList={}, departmentActInList=[], departmentActOutList=[], structAttribList={}, procAttribList={},
-            adAttribList={}, slaList={},
+            adAttribList={}, slaList={}, processList={}, processRevisionList={},  # subprocessos embutidos no modelo
             **({} if self.emails() else {"mailServerList": {}}),
         )
         _drop_inherited(P)
