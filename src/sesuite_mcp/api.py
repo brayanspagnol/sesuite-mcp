@@ -6,6 +6,8 @@ versões, por isso toda resposta inesperada vira erro com o status e o corpo rec
 import asyncio
 import base64
 import json
+import time
+from pathlib import Path
 
 from .browser import NotLoggedIn, Session
 from .formats import seform
@@ -19,8 +21,10 @@ class SEError(RuntimeError):
 
 
 def _json(r: dict, what: str):
-    if r["status"] in (401, 403):
+    if r["status"] == 401:
         raise NotLoggedIn("sessão do SE Suite expirou: use se_login")
+    if r["status"] == 403:
+        raise SEError(f"{what}: sem permissão no SE (HTTP 403)")
     if r["status"] >= 400:
         raise SEError(f"{what}: HTTP {r['status']} {r['body'][:300]}")
     try:
@@ -119,8 +123,13 @@ async def import_form(s: Session, doc: dict, into: dict | None = None) -> dict:
     if into:
         if len(F["entityList"]) != 1:
             raise SEError("import em formulário existente: só formulários de uma tabela (sem grades/listas ligadas)")
-        current = seform.loads(await export_form(s, into["oidrevisionform"], into["oidentity"]))["form"]
+        raw = await export_form(s, into["oidrevisionform"], into["oidentity"])
+        current = seform.loads(raw)["form"]
         columns = {a["idname"]: k for k, a in current["AttListData"].items()}
+        # o import esvazia a revisão antes: guarda o export para restaurar se o import falhar
+        backup = Path.home() / ".cache" / "sesuite-mcp" / "backups" / f"{rev['idform']}-{int(time.time())}.seform"
+        backup.parent.mkdir(parents=True, exist_ok=True)
+        backup.write_bytes(raw)
         await _clear_form(s, into["oidrevisionform"])
         for e in F["entityList"].values():
             e.update(newoidentity=into["oidentity"], newentityname=e["idname"])
@@ -137,13 +146,20 @@ async def import_form(s: Session, doc: dict, into: dict | None = None) -> dict:
              importWebservice=_IMPORT_WEBSERVICE, newFormData={**target, "idform": rev["idform"], "nmform": rev["nmform"]})
     F["exportWebservice"]["di"] = []
     payload = base64.b64encode(json.dumps({"form": F}, ensure_ascii=False).encode()).decode()
-    r = await s.request("POST", "/se/form/efms_import_wizard/import_form_action_save.php",
-                        form={"json": json.dumps({"objectform": payload}), "onlyNewDataSet": "2"})
-    body = _json(r, "import de formulário")
+    saved_at = f" A revisão foi esvaziada antes; o conteúdo anterior está em {backup}." if into else ""
+    try:
+        r = await s.request("POST", "/se/form/efms_import_wizard/import_form_action_save.php",
+                            form={"json": json.dumps({"objectform": payload}), "onlyNewDataSet": "2"})
+        body = _json(r, "import de formulário")
+    except Exception as e:  # sessão caída, timeout ou recusa: diz onde ficou o conteúdo anterior
+        raise SEError(f"{e}{saved_at}") from e
     if not body or body.get("status") != "SUCCESS":
-        raise SEError(f"import de formulário recusado: {r['body'][:300]}")
-    return {"form": rev["idform"], "oidrevisionform": body.get("oidRevisionForm") or into["oidrevisionform"],
-            "oidentity": body.get("oidEntity") or into["oidentity"]}
+        raise SEError(f"import de formulário recusado: {r['body'][:300]}{saved_at}")
+    oidrev, oident = body.get("oidRevisionForm") or (into or {}).get("oidrevisionform"), \
+        body.get("oidEntity") or (into or {}).get("oidentity")
+    if not oidrev or not oident:
+        raise SEError(f"o SE aceitou o import mas não devolveu o formulário criado: {r['body'][:200]}")
+    return {"form": rev["idform"], "oidrevisionform": oidrev, "oidentity": oident}
 
 
 async def _clear_form(s: Session, oidrevisionform: str) -> None:

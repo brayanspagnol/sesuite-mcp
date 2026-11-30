@@ -53,6 +53,7 @@ class Session:
         self.profile_dir = Path(profile_dir or Path.home() / ".cache" / "sesuite-mcp" / "profile")
         self.executable = executable
         self._pw = self._ctx = self.page = None
+        self._legacy_lock = asyncio.Lock()  # a proteção da janela e os diálogos são da página inteira
 
     @classmethod
     def from_env(cls) -> "Session":
@@ -120,10 +121,19 @@ class Session:
         """Carrega uma tela legada do SE num iframe invisível da própria página do MCP, sem abrir aba ou janela.
 
         Devolve (frame, mensagens): alertas e confirmações da tela são aceitos e guardados em mensagens só
-        durante o uso. O iframe é removido no fim, mesmo com erro.
+        durante o uso. O iframe é removido no fim, mesmo com erro. Uma tela por vez; com a sessão caída, algumas
+        telas legadas chamam o logout do workspace, por isso a sessão é conferida antes.
         """
-        if not self.page or self.page.is_closed():
-            raise NotLoggedIn("navegador do SE Suite não está aberto: use se_login")
+        async with self._legacy_lock:
+            if not self.page or self.page.is_closed():
+                raise NotLoggedIn("navegador do SE Suite não está aberto: use se_login")
+            if not await self.logged_in():
+                raise NotLoggedIn("a sessão do SE Suite caiu: use se_login")
+            async with self._frame(path) as got:
+                yield got
+
+    @asynccontextmanager
+    async def _frame(self, path: str):
         msgs = []
 
         def on_dialog(d):  # alert sem resposta trava a tela

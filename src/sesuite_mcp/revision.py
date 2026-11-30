@@ -23,7 +23,7 @@ _CELL = re.compile(r"<td[^>]*>(.*?)</td>", re.S)
 
 
 def _text(cell: str) -> str:
-    return html.unescape(re.sub(r"<[^>]+>|&nbsp", " ", cell)).strip()
+    return html.unescape(re.sub(r"<[^>]+>|&nbsp;?", " ", cell)).strip()
 
 
 async def _form_row(s: Session, idform: str) -> dict:
@@ -163,19 +163,25 @@ async def open_process_revision(s: Session, identifier: str) -> dict:
 
 async def delete_instance(s: Session, record_key: str, justification: str) -> dict:
     """Exclui uma instância de workflow (Gestão de workflow > Excluir, com justificativa). Exige a permissão do SE."""
+    record_key = str(record_key).strip()
+    if not record_key.isdigit():  # a rota aceita vários separados por vírgula: uma por vez, só dígitos
+        raise ValueError(f"record_key inválido: {record_key!r} (uma instância por vez, só o número)")
     pre = await legacy_prefix(s)
-    page = (await s.request("POST", f"{pre}workflow/wf_management/management_justify_exclusion.php",
-                            form={"oids": str(record_key), "caption": "Gestão de workflow"}))["body"]
-    ident = re.search(r'name="processId"[^>]*value="([^"]*)"', page)
-    if not ident or not ident.group(1):
+
+    async def identifier() -> str:
+        page = (await s.request("POST", f"{pre}workflow/wf_management/management_justify_exclusion.php",
+                                form={"oids": record_key, "caption": "Gestão de workflow"}))["body"]
+        m = re.search(r'name="processId"[^>]*value="([^"]*)"', page)
+        return m.group(1) if m else ""
+    ident = await identifier()
+    if not ident:
         raise SEError(f"instância {record_key} não encontrada (ou sem permissão para excluir)")
     await s.request("POST", f"{pre}workflow/wf_management/management_action.php?action=3"
                             "&caption=Gest%C3%A3o+de+workflow&referrerback=",
-                    form={"oid": str(record_key), "justif": justification})
-    after = await s.request("GET", f"{pre}workflow/wf_cafe/main_frame.php?&idprocess={record_key}&cdprod=39&fgRestriction=1")
-    if ident.group(1) in after["body"]:
-        raise SEError(f"o SE não excluiu a instância {ident.group(1)} (sem permissão?)")
-    return {"deleted": ident.group(1), "record_key": str(record_key)}
+                    form={"oid": record_key, "justif": justification})
+    if await identifier():  # a mesma tela que achou a instância antes não a acha mais
+        raise SEError(f"o SE não excluiu a instância {ident} (sem permissão?)")
+    return {"deleted": ident, "record_key": record_key}
 
 
 async def delete_process(s: Session, identifier: str) -> dict:
@@ -188,8 +194,10 @@ async def delete_process(s: Session, identifier: str) -> dict:
                                f"&cdrevision={info['cdrevision']}&classname=activity&cdprod=15")
     try:
         await process_info(s, identifier)
-    except SEError:
-        return {"deleted": identifier}
+    except SEError as e:
+        if "não encontrado" in str(e):
+            return {"deleted": identifier}
+        raise SEError(f"não deu para conferir a exclusão do processo {identifier}: {e}") from e
     why = re.findall(r"alert\(['\"]([^'\"]{0,200})", r["body"])
     raise SEError(f"o SE não excluiu o processo {identifier}: {' '.join(why) or 'veja se ainda há instâncias'}")
 

@@ -4,6 +4,22 @@ Todas as mudanças relevantes do sesuite-mcp. O formato segue o [Keep a Changelo
 e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/). Antes da 1.0, uma versão menor
 (0.x.0) pode mudar parâmetros de ferramentas.
 
+## [0.2.1] - 2026-11-30
+
+### Corrigido
+
+- Erros inesperados (arquivo errado, chave faltando, timeout) chegavam ao agente só como "Error executing tool":
+  agora vêm com o tipo e a mensagem.
+- `se_import_form(into_form=...)` guarda o export da revisão antes de esvaziá-la e, se o import falhar, diz onde
+  ficou o conteúdo anterior.
+- `se_delete`: só um número de instância por vez e conferência de que a instância ou o processo sumiu de fato;
+  falha na conferência não conta mais como exclusão.
+- Telas legadas no iframe invisível rodam uma por vez e só com a sessão ativa (com a sessão caída, algumas chamavam
+  o logout do workspace).
+- HTTP 403 passa a ser "sem permissão" em vez de "sessão expirada".
+- Import de formulário novo que o SE aceita sem devolver o formulário criado vira erro claro.
+- Nome de formulário com espaço no fim na listagem do SE não é mais lido com lixo.
+
 ## [0.2.0] - 2026-11-30
 
 ### Adicionado
@@ -56,5 +72,6 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 - Liberação de revisão, início de workflow, tarefas e execução de etapas.
 - Documentação em Markdown de processos e formulários; guia do agente (skill, prompt e recursos MCP).
 
+[0.2.1]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/brayanspagnol/sesuite-mcp/releases/tag/v0.1.0

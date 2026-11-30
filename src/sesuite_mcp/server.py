@@ -49,6 +49,8 @@ def tool(fn):
             return await result if inspect.isawaitable(result) else result
         except (RuntimeError, ValueError, FileNotFoundError) as e:  # SEError e NotLoggedIn incluídos
             raise ToolError(str(e)) from e
+        except Exception as e:  # sem isso o SDK devolve só "Error executing tool", sem a causa
+            raise ToolError(f"{type(e).__name__}: {e}") from e
     return mcp.tool()(wrapper)
 
 
