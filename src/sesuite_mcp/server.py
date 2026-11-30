@@ -6,7 +6,7 @@ from pathlib import Path
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from . import api, designer, docs, form_builder, preview, process_builder, revision, workflow
+from . import api, designer, docs, form_builder, preview, process_builder, revision, security, workflow
 from . import rules as formrules
 from .api import SEError
 from .browser import Session
@@ -109,7 +109,7 @@ def se_build_process(template_procx: str, form_seform: str, identifier: str, nam
     equipe executora), responsável pelo processo (altera a segurança), herdar a lista de segurança do tipo de
     processo, e quem define a consulta das instâncias ("process": a lista do processo, como nos reais).
     Quem pode INICIAR e quem VÊ não vão no arquivo do SE: herde do tipo de processo ou configure depois do import
-    (dados do processo > Segurança). Pergunte ao usuário antes de gerar.
+    com se_set_process_security. Pergunte ao usuário antes de gerar.
     """
     norm = [{"name": st} if isinstance(st, str) else st for st in steps]
     doc = process_builder.build_process(procx.loads(_read(template_procx)), identifier, name, norm,
@@ -305,6 +305,38 @@ async def se_delete(kind: str, identifier: str, justification: str = "Excluído 
     if kind == "form":
         return await revision.delete_form(s, identifier)
     raise ValueError('kind deve ser "instance", "process" ou "form"')
+
+
+@tool
+async def se_process_security(identifier: str) -> dict:
+    """Lista de segurança do processo: quem inicia e vê as instâncias ("controls") e quem acessa o processo
+    ("process"), com tipo de acesso e perfis. A saída serve de entrada para se_set_process_security."""
+    return await security.process_security(session(), identifier)
+
+
+@tool
+async def se_set_process_security(identifier: str, entries: list[dict]) -> dict:
+    """Troca a lista de segurança do processo (grava na hora, sem revisão; vale para o processo e novas instâncias).
+
+    entries: [{"team": "<equipe>", "controls": ["iniciar", "visualizar"], "process": ["visualizar"]},
+              {"starter": true, "controls": ["visualizar"]}].
+    Quem: "team" (identificador da equipe), "user" (nome completo), "all": true (todos; só com pedido explícito
+    do usuário), "starter": true (iniciador), "starter_leader": true (líder do iniciador).
+    "controls" (instâncias): iniciar, visualizar, alterar, excluir, cancelar, suspender, reativar. Quem tem
+    "iniciar" pode abrir a solicitação. "process" (o processo em si): visualizar, alterar, excluir, incluir,
+    conhecimento, revisar, imprimir, cancelar, salvar_localmente.
+    Cada lista só muda se alguma entrada a citar; a herança do tipo de processo é desligada se estiver ligada.
+    Mantenha na lista a equipe de quem administra o processo com "alterar" em "process", senão ninguém mais
+    altera a segurança. O retorno diz se o usuário logado ainda consegue iniciar (startable_by_me).
+    Confirme com o usuário antes de usar em processo que não seja de teste."""
+    return await security.set_process_security(session(), identifier, entries)
+
+
+@tool
+async def se_modeling_access() -> dict:
+    """Diz se o usuário logado tem acesso às telas de modelagem de processo (PM022) e de formulário (FO005).
+    Sem acesso, o import vai falhar; com acesso, a operação ainda depende do perfil do usuário."""
+    return await security.modeling_menus(session())
 
 
 @tool

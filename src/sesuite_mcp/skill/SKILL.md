@@ -34,9 +34,12 @@ Antes de qualquer ferramenta, levante o que faltar (pergunte só o que não dá 
 
 Padrões seguros: passe `security` ao `se_build_process` com `manager` e `owner` = a equipe que atende (nunca
 deixe o gestor herdado do processo-modelo); mantenha `instances: "process"`; nunca libere para "Todos" sem
-pedido explícito. Quem inicia e quem vê **não vão no arquivo** do SE: ou o processo herda a lista do tipo de
-processo (`inherit_type: true`, só se o tipo do processo-modelo for da área certa), ou alguém configura depois
-do import (dados do processo > Segurança). Diga ao usuário o que ficou valendo e o que falta configurar. As
+pedido explícito. Quem inicia e quem vê **não vão no arquivo** do SE: depois de importar e liberar, grave com
+`se_set_process_security` — a equipe que atende com `controls` ["iniciar", "visualizar", ...] e `process` com
+"alterar"; quem só abre solicitações com ["iniciar"]; `{"starter": true, "controls": ["visualizar"]}` para o
+solicitante acompanhar a dele. Nunca use `"all": true` sem pedido explícito. Confira com `se_process_security`
+e diga ao usuário quem ficou podendo iniciar; `startable_by_me: false` = o usuário logado não inicia mais.
+Antes de importar, `se_modeling_access` diz se o usuário tem acesso às telas de modelagem. As
 listas de notificação das etapas não são segurança: quem executa é o executor da etapa.
 
 ## 2. Desenhar o formulário (`se_build_form`)
@@ -126,7 +129,8 @@ Confira com `se_preview_process` antes de importar.
 
 1. `se_login` (o usuário entra na janela do MCP; enquanto testa, ele não deve entrar no SE em outro navegador, ou
    o SE derruba a sessão). A janela pode ficar minimizada ou atrás das outras: as ferramentas não abrem abas.
-2. `se_import_form` → `se_form_rules` → `se_build_process` → `se_import_process` → `se_release_process`.
+2. `se_import_form` → `se_form_rules` → `se_build_process` → `se_import_process` → `se_release_process` →
+   `se_set_process_security`.
 3. `se_start_workflow` e `se_execute_step` em cada etapa, preenchendo pelos rótulos (caixa de seleção e opção
    com `true`). Confira o caminho com `se_enabled_steps`.
 4. **Um único formulário e um único processo de teste.** Para mudar o layout, gere de novo com os mesmos

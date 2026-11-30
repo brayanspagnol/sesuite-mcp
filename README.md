@@ -143,6 +143,9 @@ Em outros clientes MCP, use o prompt `planejar_processo` ou o recurso `sesuite:/
 | `se_open_revision` | Abre uma revisão nova de formulário ou processo homologado | ✅ |
 | `se_release_form` | Libera a revisão do formulário (e renomeia, se pedido) | ✅ |
 | `se_delete` | Exclui instância, processo ou formulário (para limpar testes) | ✅ |
+| `se_process_security` | Lê a lista de segurança do processo (quem inicia, vê e altera) | ✅ |
+| `se_set_process_security` | Grava a lista de segurança do processo a partir de entradas declarativas | ✅ |
+| `se_modeling_access` | Diz se o usuário tem acesso à modelagem de processo e de formulário | ✅ |
 | `se_form_rules` | Cria as regras do formulário a partir de uma descrição declarativa | ✅ |
 | `se_form_rule` | Grava uma fórmula escrita à mão (ao carregar, salvar, alterar campo, clique) | ✅ |
 | `se_export_process` | Exporta um processo pelo identificador | ✅ |
@@ -232,15 +235,14 @@ Feito:
 - [x] Regras por etapa em uma matriz (o que cada etapa edita, vê e exige), preencher uma vez, histórico de
   movimentações e validações com alerta
 - [x] Uma janela só: nenhuma ferramenta abre aba ou janela extra
-- [x] Segurança do processo: gestor do workflow, responsável pelo processo e consulta das instâncias por equipe
-  (quem inicia e quem vê dependem da lista de segurança, que o arquivo do SE não leva)
+- [x] Segurança do processo: gestor do workflow, responsável pelo processo, quem inicia, quem vê as instâncias e
+  quem altera o processo (lista de segurança gravada pelo MCP depois do import)
 - [x] Exemplo completo testado no SE: Kanban de demandas ([examples/kanban](examples/kanban))
 - [x] Execução de etapa pela tela da tarefa (invisível): regras do formulário e obrigatórios rodam como para o
   usuário
 
 Próximos:
 
-- [ ] Lista de segurança do processo (quem inicia e quem vê) configurada pelo MCP depois do import
 - [ ] Notificações por etapa
 - [ ] Listas e grades ligadas a outra tabela em formulários gerados (hoje: grupo de opções)
 - [ ] Alterar formulário real sem refazer o layout (incluir, renomear e tirar campos no próprio export)
