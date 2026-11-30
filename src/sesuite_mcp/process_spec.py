@@ -1,6 +1,7 @@
 """Especificação de processo (etapas, destinos, prazos, avisos, executor, segurança): validação e plano, antes de
 desenhar; vale para o gerador (process_builder) e para o patch (process_patch)."""
 import copy
+import re
 from typing import NamedTuple
 
 FINISHED, CANCELED = "@finalizado", "@cancelado"
@@ -12,12 +13,22 @@ PROCESS_MAIL = {"start": "fgmailstartmanager", "finish": "fgmailfinishuser", "ca
 SECURITY_KEYS = {"manager", "owner", "inherit_type", "instances"}
 EXEC_STARTER, EXEC_TEAM = "4", "1"  # executor = iniciador do workflow | equipe
 EXEC_MANAGER = "13"  # executor = gestor do iniciador (visto em processo real; não testado em execução)
+# escalonamento por prazo (gn_deadline): unidade do SE (fgdurationunit) e minutos por unidade; minutos e horas vão
+# em hhh:mm (unidade 1, qtduration também em minutos), dia e semana corridos como o SE conta (094: 3 dias = 4320)
+AFTER_UNITS = {"m": ("1", 1), "h": ("1", 60), "d": ("2", 1440), "w": ("3", 10080)}
+AFTER_KEYS = {"minutes": "m", "hours": "h", "days": "d", "weeks": "w"}
+AFTER_MAX = {"1": 59999, "2": 3600 * 1440, "3": 514 * 10080}  # 999:59, 3600 dias e 514 semanas (limites da tela)
+_AFTER = re.compile(r"(\d+(?:\.\d+)?)\s*([mhdw])")
+# quem o escalonamento avisa (deadlineNotifyList.fgnotifiedtype) ou passa a executar (fgnewexecutertype)
+WHO = {"iniciador": "7", "gestor do iniciador": "8", "gestor do executor": "9"}
+WHO_TEAM, WHO_USER = "5", "1"
 
 
 class Plan(NamedTuple):
     names: list  # nomes das etapas, na ordem da lista
     steps: list  # [(etapa, saídas)]: botões, ramos da decisão ou o destino da mensagem
     notify: dict  # etapa (atividade) -> (eventos, campos de alerta)
+    escalate: dict  # etapa (atividade) -> escalonamentos validados (escalate)
     security: dict
     instances: str
     mail: dict
@@ -91,6 +102,106 @@ def new_team(tpl: dict, cd: str, t: dict) -> dict:
     """Equipe {"team": id, "name": ...} no teamList, copiada de outra; o import liga ao cdteam real pelo idteam."""
     return {**copy.deepcopy(tpl), "cdteam": cd, "idteam": t["team"], "nmteam": t.get("name") or t["team"],
             "oidpermission": None, "cdmapping": None}
+
+
+def _after(a, what: str) -> dict:
+    """Tempo do escalonamento: '30m', '4h', '2d', '1w' ou {"minutes"|"hours"|"days"|"weeks": n}."""
+    m = _AFTER.fullmatch(a.strip()) if isinstance(a, str) else None
+    if m:
+        n, u = float(m.group(1)), m.group(2)
+    elif (isinstance(a, dict) and len(a) == 1 and set(a) <= set(AFTER_KEYS)
+          and isinstance(next(iter(a.values())), (int, float)) and not isinstance(next(iter(a.values())), bool)):
+        (k, n), = a.items()
+        u = AFTER_KEYS[k]
+    else:
+        raise ValueError(f"{what}: '30m', '4h', '2d', '1w' ou {{'hours': n}} (mínimo 15 minutos)")
+    unit, per = AFTER_UNITS[u]
+    minutes = n * per
+    if minutes != int(minutes) or (unit != "1" and n != int(n)):
+        raise ValueError(f"{what}: {a!r} precisa dar minutos inteiros (dias e semanas inteiros; use horas)")
+    if minutes < 15:
+        raise ValueError(f"{what}: o SE agenda o escalonamento com no mínimo 15 minutos")
+    if minutes > AFTER_MAX[unit]:
+        raise ValueError(f"{what}: no máximo 999:59 em horas, 3600 dias ou 514 semanas")
+    return {"minutes": int(minutes), "unit": unit, "qty": str(int(minutes) if unit == "1" else int(n))}
+
+
+def after_text(unit, qty, minutes) -> str:
+    """Tempo de um escalonamento como o SE mostra: '4 h 30 min', '2 dia(s)', '1 semana(s)'."""
+    names = {"2": "dia(s)", "3": "semana(s)", "4": "mês(es)"}
+    if str(unit) in names:
+        return f"{qty} {names[str(unit)]}"
+    h, m = divmod(int(float(minutes or 0)), 60)
+    return " ".join([f"{h} h"] * bool(h) + [f"{m} min"] * bool(m)) or "0 min"
+
+
+def _who(x, what: str) -> tuple:
+    """Quem o escalonamento avisa ou passa a executar -> (código do SE, {"team"} | {"user"} | None)."""
+    if isinstance(x, str) and x in WHO:
+        return WHO[x], None
+    if isinstance(x, dict) and set(x) <= {"team", "name"} and isinstance(x.get("team"), str) and x["team"]:
+        return WHO_TEAM, x
+    if isinstance(x, dict) and set(x) == {"user"} and isinstance(x["user"], str) and x["user"].strip():
+        return WHO_USER, x
+    raise ValueError(f"{what}: {x!r} inválido; use 'iniciador', 'gestor do iniciador', 'gestor do executor', "
+                     "{'team': '<equipe>'} ou {'user': '<matrícula>'}")
+
+
+def escalate(step: dict) -> list[dict]:
+    """Escalonamentos por prazo da etapa ("escalate": [{"after": "4h", "notify": [quem], "reassign": quem}]), contados
+    a partir de quando a etapa chega: avisam (notify) e/ou passam a etapa para outro executor (reassign)."""
+    items, where = step.get("escalate"), f"etapa '{step['name']}': escalate"
+    if items is None:
+        return []
+    if not isinstance(items, list):
+        raise ValueError(f"{where}: lista de {{'after': '4h', 'notify': [...], 'reassign': ...}} ([] tira)")
+    out = []
+    for i, e in enumerate(items):
+        w = f"{where}[{i}]"
+        if not isinstance(e, dict) or "after" not in e or set(e) - {"after", "notify", "reassign"}:
+            raise ValueError(f"{w}: {{'after': '4h', 'notify': [quem avisar], 'reassign': novo executor}}")
+        notify = e.get("notify") or []
+        if not isinstance(notify, list):
+            raise ValueError(f"{w}.notify: lista de quem avisar")
+        if not notify and e.get("reassign") is None:
+            raise ValueError(f"{w}: informe 'notify' (quem avisar) e/ou 'reassign' (novo executor)")
+        out.append({**_after(e["after"], f"{w}.after"), "notify": [_who(x, f"{w}.notify") for x in notify],
+                    "reassign": None if e.get("reassign") is None else _who(e["reassign"], f"{w}.reassign")})
+    return out
+
+
+def new_user(cd: str, matricula: str) -> dict:
+    """Usuário {"user": matrícula} no userList; o import liga ao cduser real pela matrícula (iduser): com o login ele
+    para pedindo o mapeamento do usuário."""
+    return {"cduser": cd, "iduser": matricula, "nmuser": matricula}
+
+
+def deadlines(cdstruct: str, esc: list[dict], nid, team, user) -> tuple[dict, list, dict]:
+    """Registros do escalonamento de uma etapa: (deadlineList, structDeadlineList, deadlineNotifyList), com códigos
+    temporários de nid() e identificador 00001.. na etapa; team({"team": ...}) e user(matrícula) devolvem o registro do
+    teamList / userList (criado se preciso)."""
+    lists, rows, notify = {}, [], {}
+
+    def ref(code, who) -> dict:
+        return {"cdteam": team(who)["cdteam"] if code == WHO_TEAM else None,
+                "cduser": user(who["user"])["cduser"] if code == WHO_USER else None}
+    for i, e in enumerate(esc, 1):
+        cd = nid()
+        code, who = e["reassign"] or (None, None)
+        r, when = ref(code, who), after_text(e["unit"], e["qty"], e["minutes"])
+        lists[cd] = {"nmdeadline": f"Escalonamento após {when}", "cddepartment": None, "cddeadlinetemp": None,
+                     "qtduration": e["qty"], "cdprocessuser": None, "cdoccurrenceuser": None,
+                     "qtminutes": str(e["minutes"]), "fgnewexecutertype": code, "cdoccurclassif": None, "cduser": r["cduser"], "iddeadline": f"{i:05d}",
+                     "fgenabled": None, "fgdurationunit": e["unit"], "cdrole": None, "cdprocess": None,
+                     "cdisosystem": "104", "cdteam": r["cdteam"], "cdposition": None, "cddeadline": cd}
+        rows.append({**r, "cdstruct": cdstruct, "cddeadline": cd})  # o SE repete aqui a equipe/usuário do reassign
+        for k, (c, w) in enumerate(e["notify"], 1):
+            r = ref(c, w)
+            notify.setdefault(cd, {})[str(k)] = {
+                "fgpermission": "1", "cdrole": None, "cdnotification": str(k), "cddepartment": None,
+                "fgnotifiedtype": c, "cdteam": r["cdteam"], "cduser": r["cduser"], "nrsequence": str(k),
+                "cdposition": None, "cddeadline": cd}
+    return lists, rows, notify
 
 
 def plan(steps: list[dict], security: dict | None, process_mail: dict | None) -> Plan:
@@ -168,5 +279,8 @@ def plan(steps: list[dict], security: dict | None, process_mail: dict | None) ->
     mail = {} if process_mail is None else process_mail
     if not isinstance(mail, dict) or set(mail) - set(PROCESS_MAIL) or not all(isinstance(v, bool) for v in mail.values()):
         raise ValueError("process_mail: {'start': bool, 'finish': bool, 'cancel': bool}")
-    notify = {s["name"]: _notify(s) for s in steps if "decision" not in s and "message" not in s}
-    return Plan(names, out, notify, sec, instances, mail)
+    acts = [s for s in steps if "decision" not in s and "message" not in s]
+    if odd := [s["name"] for s in steps if s not in acts and "escalate" in s]:
+        raise ValueError(f"escalate vale só em etapa de pessoa (atividade), não em decisão ou mensagem: {odd}")
+    notify = {s["name"]: _notify(s) for s in acts}
+    return Plan(names, out, notify, {s["name"]: escalate(s) for s in acts}, sec, instances, mail)

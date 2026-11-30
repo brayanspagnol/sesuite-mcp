@@ -128,6 +128,11 @@ def se_build_process(template_procx: str, form_seform: str, identifier: str, nam
     "skip_required": true faz o botão não cobrar os campos obrigatórios (padrão para Devolver e Cancelar).
     Por etapa, opcionais: "deadline": {"hours": n} | {"days": n} (prazo; dia = 8 h úteis; sem prazo = 0),
     "description": "instruções para quem executa".
+    Escalonamento (etapa de pessoa): "escalate": [{"after": "15m" | "4h" | "2d" | "1w" | {"hours": n}, "notify":
+    ["iniciador", "gestor do iniciador", "gestor do executor", {"team": "<equipe>"}, {"user": "<matrícula>"}],
+    "reassign": um desses destinos}] — conta da chegada na etapa, dia = 24 h (não o dia útil do deadline), mínimo
+    15 min, ao menos notify ou reassign; usuário pela matrícula, não pelo login. A troca de executor foi provada no
+    SE; o e-mail do aviso não foi confirmado.
     Avisos por e-mail (mandam e-mail de verdade: teste só com o iniciador): "notify": true (o executor recebe quando
     a etapa chega) ou {"start": true, "finish": bool, "due": {"hours": n} (n antes do vencimento), "late": true |
     {"every": {"hours": n}, "times": k}} — "due"/"late" exigem "deadline"; mínimo 15 min; sempre para o executor.
@@ -177,8 +182,9 @@ def se_patch_process(process_procx: str, changes: list[dict], save_to: str,
     changes (lista, em ordem; etapa = nome ou identificador):
       {"rename_step": {"Antiga": "Nova"}}  processo gerado pelo MCP troca também o identificador: regras do formulário
          com {"step": "Antiga"} precisam acompanhar (o aviso lista as que citam).
-      {"set_step": {"Etapa": {"executor": ..., "deadline": ..., "description": ..., "notify": ...}}}  formatos do
-         se_build_process; deadline null tira o prazo; a etapa não muda de raia.
+      {"set_step": {"Etapa": {"executor": ..., "deadline": ..., "description": ..., "notify": ..., "escalate": [...]}}}
+         formatos do se_build_process; deadline null tira o prazo; escalate troca todos os escalonamentos da etapa
+         ([] ou null tira); a etapa não muda de raia.
       {"add_step": {"after": "Etapa", "action": "Botão", "step": {etapa do se_build_process}}}  a saída "action" de
          after passa a entrar na etapa nova (sem "action": a única saída que não termina o processo); sem "actions", a
          nova ganha "Avançar" para onde a saída ia. Entra logo abaixo, abrindo espaço. Só atividade.

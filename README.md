@@ -167,7 +167,7 @@ cair mesmo assim, chame `se_login`: a janela volta para a tela de login, sem rei
 | `se_form_rule` | Grava uma fórmula escrita à mão (ao carregar, salvar, alterar campo, clique) | ✅ |
 | `se_export_process` | Exporta um processo pelo identificador | ✅ |
 | `se_build_process` | Gera um processo com etapas, botões, retornos, decisões automáticas, raias por equipe e fins Finalizado/Cancelado | |
-| `se_patch_process` | Altera um processo exportado (etapas, botões, ramos, executor, prazo) mantendo o desenho | |
+| `se_patch_process` | Altera um processo exportado (etapas, botões, ramos, executor, prazo, escalonamento) mantendo o desenho | |
 | `se_import_process` | Importa um processo (valida antes de enviar) | ✅ |
 | `se_release_process` | Libera a revisão do processo | ✅ |
 | `se_start_workflow` | Inicia uma instância de workflow | ✅ |
@@ -261,6 +261,7 @@ Feito:
 - [x] Segurança por área, função e área/função; aviso quando a gravação tira o direito de exportar
 - [x] Busca de instâncias e limpeza de testes
 - [x] Gerador de processo reorganizado e linguagem de condição única para regras e decisões
+- [x] Escalonamento por prazo (troca de executor e aviso depois de N horas)
 - [x] Notificações: etapas de mensagem por e-mail, aviso ao executor, alertas de vencimento e atraso, e-mails do
   processo
 - [x] Skill de design visual dos formulários, com o tema nas cores da marca
@@ -270,7 +271,6 @@ Feito:
 Próximos:
 
 - [ ] Listas e grades ligadas a outra tabela em formulários gerados (hoje: grupo de opções)
-- [ ] Escalonamento por prazo (troca de executor e aviso depois de N horas)
 - [ ] Subprocesso e atividade de sistema (integração REST, ex.: N8N)
 - [ ] Executor "gestor do iniciador" validado em execução
 - [ ] Formulários responsivos

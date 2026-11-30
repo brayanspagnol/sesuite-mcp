@@ -64,6 +64,10 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
                 {"name": "Sim", "when": {"field": "prioridade", "equals": "Alta"}, "to": "Atendimento urgente"},
                 {"name": "Não", "to": "Atendimento normal"}]}, ...]
     deadline: prazo da etapa, {"hours": n} ou {"days": n} (dia = 8 h úteis); sem ele, a etapa não tem prazo.
+    escalate (escalonamento por prazo, contado de quando a etapa chega): [{"after": "4h", "notify": [quem],
+    "reassign": quem}] com after '30m' | '4h' | '2d' | '1w' (dia de 24 h, mínimo 15 min), ao menos um de notify
+    (avisar) e reassign (passar a etapa para); quem = "iniciador" | "gestor do iniciador" | "gestor do executor" |
+    {"team": "<equipe>"} | {"user": "<matrícula>"}.
     description: instruções da etapa (descrição da atividade).
     notify (e-mail ao executor da etapa): true = quando a etapa chega; ou {"start": true (padrão), "finish": bool,
     "due": {"hours": n} (aviso n antes do vencimento), "late": true | {"every": {"hours": n}, "times": k} (aviso no
@@ -107,6 +111,7 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
     b.route()
     b.buttons()
     b.notify_lists()
+    b.add_deadlines()
     b.assemble()
     b.process_data(identifier, name, description)
     out = copy.deepcopy(template)
@@ -149,6 +154,7 @@ class _Build:
     def __init__(self, template: dict, form_doc: dict, form: dict, plan: process_spec.Plan):
         self.form_doc, self.form, self.names, self.plan = form_doc, form, plan.names, plan.steps
         self.notify_of, self.sec, self.instances, self.mail = plan.notify, plan.security, plan.instances, plan.mail
+        self.escalate_of = plan.escalate
         self.steps = [s for s, _ in plan.steps]
         T = self.T = template["data"]["PROCESS"][0]
         self.P = copy.deepcopy(T)
@@ -556,6 +562,27 @@ class _Build:
                 acl.append(row)
                 ctrl.append({"cdaccesslist": str(i), "cdaccessrolefield": ON_MESSAGE, "cdstruct": e["cdstruct"]})
 
+    def add_user(self, matricula: str) -> dict:
+        """Usuário no userList com código temporário (o import liga ao cduser real pela matrícula)."""
+        if matricula not in self.users:
+            self.users[matricula] = process_spec.new_user(self.nid(), matricula)
+        return self.users[matricula]
+
+    def add_deadlines(self):
+        """Escalonamento por prazo das etapas (escalate): deadlineList, structDeadlineList e deadlineNotifyList."""
+        self.deadlines, self.users = ({}, [], {}), {}
+        for a in self.acts:
+            lists, rows, notify = process_spec.deadlines(a["cdstruct"], self.escalate_of[a["idstruct"]], self.nid,
+                                                         self.add_team, self.add_user)
+            self.deadlines[0].update(lists)
+            self.deadlines[1].extend(rows)
+            self.deadlines[2].update(notify)
+
+    def emails(self) -> bool:
+        """Há aviso por e-mail: etapa de mensagem, notify da etapa, escalate com notify ou process_mail."""
+        return bool(self.msgs or any(ev for ev, _ in self.notify_of.values()) or any(self.mail.values())
+                    or any(e["notify"] for es in self.escalate_of.values() for e in es))
+
     def assemble(self):
         """Troca no processo copiado do modelo as listas pelo que foi gerado."""
         T, P = self.T, self.P
@@ -576,13 +603,18 @@ class _Build:
             teamList={t["cdteam"]: t for t in self.teams.values()},
             processFormList={self.form["oidform"]: {**copy.deepcopy(self.procform_tpl), **self.form}},
             # do processo-modelo não vão: recursos (pessoas), entradas e saídas, atributos, SLA e o servidor de e-mail
-            # (só quando há etapa de mensagem, que precisa dele como remetente)
+            # (este fica quando há aviso por e-mail, que sai por ele, como nos processos reais)
             resourceList={}, resourceValuesList={}, actresList={}, restypeList={}, actinoutList={}, inoutList={},
             inouttypeList={}, departmentActInList=[], departmentActOutList=[], structAttribList={}, procAttribList={},
             adAttribList={}, slaList={},
-            **({} if self.msgs else {"mailServerList": {}}),
+            **({} if self.emails() else {"mailServerList": {}}),
         )
         _drop_inherited(P)
+        if self.deadlines[1]:  # depois da limpeza: as listas do modelo citam etapas do modelo
+            lists, rows, notify = self.deadlines
+            P.update(deadlineList=lists, structDeadlineList=rows, deadlineNotifyList=notify or [])
+        if self.users:
+            P["userList"] = {**(P.get("userList") or {}), **{u["cduser"]: u for u in self.users.values()}}
         if self.msgs:  # corpo dos e-mails, pelo oidmessage do evento
             P["richTextList"] = self.rich
         if self.oid_attrs:  # campos usados como destinatário: o import liga pelo idname

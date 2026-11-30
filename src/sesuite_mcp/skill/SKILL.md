@@ -125,6 +125,9 @@ Confira com `se_preview_process` antes de importar.
 - Etapas com botões (`actions`), destinos `@finalizado` / `@cancelado` e retornos.
 - Em toda etapa: `deadline` (`{"hours": n}` ou `{"days": n}`, dia = 8 h úteis) e `description` (instruções
   para quem executa).
+- Escalonamento por prazo: `escalate: [{"after": "4h", "notify": [...], "reassign": ...}]` (destinos `iniciador`,
+  `gestor do iniciador`, `gestor do executor`, `{"team"}`, `{"user": "<matrícula>"}`); conta da chegada na etapa,
+  dia de 24 h, mínimo 15 min. A troca de executor funciona; o e-mail do aviso não foi confirmado no SE.
 - Avisos: `notify` (executor: `true`, ou `start`/`finish`/`due`/`late` com `deadline`), etapas de mensagem
   (`message` com `to`, `subject`, `body`, `{campo}` e `{link}`) e `process_mail` (início/fim/cancelamento). Marcos
   do solicitante (devolvido, concluído, cancelado) = botão → etapa de mensagem → destino. Todos mandam e-mail

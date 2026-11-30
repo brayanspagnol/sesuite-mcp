@@ -2,11 +2,15 @@
 import re
 
 from .formats import seform
+from .process_spec import after_text
 from .rules import decode, existing_rules
 
 KINDS = {"1": "Atividade", "5": "Início", "8": "Gateway paralelo", "9": "Decisão", "22": "Evento de espera",
          "23": "Evento intermediário", "34": "Término", "40": "Link (envio)", "41": "Link (recebimento)"}
 EXECUTORS = {"1": "Equipe", "4": "Iniciador do workflow"}  # só os tipos confirmados em execução
+# escalonamento por prazo: quem é avisado ou passa a executar (fgnotifiedtype / fgnewexecutertype) e unidade do tempo
+WHO = {"1": "usuário", "2": "área", "3": "função", "4": "área/função", "5": "equipe", "7": "iniciador",
+       "8": "gestor do iniciador", "9": "gestor do executor"}
 FIELDS = {seform.TEXT: "Texto", seform.TEXTAREA: "Texto longo", seform.DATE: "Data", seform.SELECT: "Lista",
           seform.GRID: "Grade", seform.LABEL: "Rótulo", seform.PANEL: "Seção", seform.IMAGE: "Imagem",
           seform.CHECKBOX: "Caixa de seleção", seform.RADIO: "Opção", seform.BUTTON: "Botão"}
@@ -28,6 +32,32 @@ def _condition(P: dict, cdformula) -> str:
     if not m:
         return "fórmula " + str(cdformula)
     return re.sub(r"\b\w+\b", lambda w: reads.get(w.group(0), w.group(0)), m.group(1)).strip()
+
+
+def _escalations(P: dict, teams: dict) -> dict:
+    """Escalonamentos por prazo de cada etapa, legíveis: {cdstruct: ["após 4 h: avisa iniciador; passa para ..."]}."""
+    dl = P.get("deadlineList") or {}
+    dn = P.get("deadlineNotifyList") or {}
+    users = {k: v.get("nmuser") or v.get("iduser") for k, v in (P.get("userList") or {}).items()}
+
+    def who(code, team, user):
+        name = WHO.get(str(code), f"tipo {code}")
+        return f"{name} {teams.get(str(team), team)}" if team else \
+            f"{name} {users.get(str(user), user)}" if user else name
+    out = {}
+    rows = P.get("structDeadlineList") or []
+    for r in sorted(rows, key=lambda r: (dl.get(r["cddeadline"]) or {}).get("iddeadline") or ""):
+        d = dl.get(r["cddeadline"]) or dl.get(str(r["cddeadline"]))
+        if not d:
+            continue
+        when = after_text(d.get("fgdurationunit"), d.get("qtduration"), d.get("qtminutes"))
+        notified = sorted((dn.get(r["cddeadline"]) or {}).values(), key=lambda x: int(x.get("nrsequence") or 0))
+        names = [who(x.get("fgnotifiedtype"), x.get("cdteam"), x.get("cduser")) for x in notified]
+        parts = [f"avisa {', '.join(names)}"] if names else []
+        if d.get("fgnewexecutertype"):
+            parts.append("passa a etapa para " + who(d["fgnewexecutertype"], d.get("cdteam"), d.get("cduser")))
+        out.setdefault(r["cdstruct"], []).append(f"após {when}: {'; '.join(parts) or 'sem ação'}")
+    return out
 
 
 def _name(n):
@@ -53,6 +83,7 @@ def process_markdown(doc: dict) -> str:
         if isinstance(rs, list):  # alguns exports trazem a lista em vez do dicionário por código
             rs = {str(x.get("cdrevisionstatus")): x for x in rs}
         status = {k: f"{v.get('idrevisionstatus')} - {v.get('nmrevisionstatus')}" for k, v in rs.items()}
+        escalations = _escalations(P, teams)
 
         out += [f"# {meta['idactivity']} - {meta['nmactivity']}", ""]
         if meta.get("txactivity"):
@@ -97,6 +128,8 @@ def process_markdown(doc: dict) -> str:
                 if str(n.get("qthours") or "0") not in ("0", ""):
                     mins = int(float(n["qthours"]))
                     out.append(f"- Prazo: {mins // 60} h" + (f" {mins % 60} min" if mins % 60 else ""))
+                for e in escalations.get(n["cdstruct"], []):
+                    out.append(f"- Escalonamento {e}")
                 if n.get("txactivity"):
                     out.append(f"- Instruções: {n['txactivity']}")
                 if n.get("cdformulaexecutor"):  # executor trocado por fórmula ao habilitar a etapa

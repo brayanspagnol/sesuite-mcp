@@ -24,7 +24,7 @@ ACT, START, END, XOR, SEND, RECV, MSG = draw.ACT, draw.START, draw.END, draw.XOR
 LINKS, GAP, INF = (SEND, RECV), draw.ROW_H - draw.AH, float("inf")
 CONTAINERS = ("itemList", "eventList", "elmStructList")
 ALERT = ("qtminutesduedate", "fgduedateunit", "fgdelayreoccur", "qtminutesdelayreo", "fgdelayunitreo", "qtdelaynotific")
-SETTABLE = {"executor", "deadline", "description", "notify"}
+SETTABLE = {"executor", "deadline", "description", "notify", "escalate"}
 STEP_KEYS = SETTABLE | {"name", "actions"}
 # referências a outros objetos que a etapa-modelo não pode passar para a etapa nova
 CLEAR = ("cdassoc", "cdmapping", "cdobjectassocgroup", "cdexceptionflow", "cdextapp", "cdformulaafter", "cdformulabefore",
@@ -62,6 +62,18 @@ def _dict(v) -> dict:
 
 def _int(v) -> int:
     return int(v) if str(v or "").isdigit() else 0
+
+
+def _values(o, key: str):
+    """Todos os valores do campo key no processo, em qualquer nível."""
+    if isinstance(o, dict):
+        for k, v in o.items():
+            if k == key:
+                yield v
+            yield from _values(v, key)
+    elif isinstance(o, list):
+        for v in o:
+            yield from _values(v, key)
 
 
 def _codes(o):
@@ -493,6 +505,7 @@ class _Patch:
 
     def drop_node(self, n: dict) -> None:
         P, c = self.P, n["cdstruct"]
+        self.drop_deadlines(c)
         for k in CONTAINERS:
             P[k].pop(c, None)
         self.gone_structs.add(c)
@@ -532,6 +545,46 @@ class _Patch:
         t = spec.new_team(tpl, self.nid(), ex)
         tl[t["cdteam"]] = t
         return t
+
+    def user(self, matricula: str) -> dict:
+        """Usuário pela matrícula no userList; cria um com código temporário (o import liga ao cduser real por ela)."""
+        ul = self.P["userList"] = _dict(self.P.get("userList"))
+        hit = next((u for u in ul.values() if u.get("iduser") == matricula), None)
+        if hit:
+            return hit
+        u = spec.new_user(self.nid(), matricula)
+        ul[u["cduser"]] = u
+        return u
+
+    def drop_deadlines(self, c: str) -> None:
+        """Tira os escalonamentos por prazo da etapa (e os avisos deles)."""
+        P = self.P
+        rows = P.get("structDeadlineList") or []
+        gone = {r["cddeadline"] for r in rows if r.get("cdstruct") == c}
+        if not gone:
+            return
+        P["structDeadlineList"] = rest = [r for r in rows if r.get("cdstruct") != c]
+        gone -= {r["cddeadline"] for r in rest}
+        dl, dn = _dict(P.get("deadlineList")), _dict(P.get("deadlineNotifyList"))
+        users = {d.get("cduser") for cd in gone for d in [dl.get(cd) or {}, *(dn.get(cd) or {}).values()]} - {None}
+        for k, v in (("deadlineList", dl), ("deadlineNotifyList", dn)):
+            P[k] = {cd: x for cd, x in v.items() if cd not in gone} or []
+        # usuário que só o escalonamento citava sai do userList (o import procura todos os usuários da lista)
+        users -= set(_values({k: v for k, v in P.items() if k != "userList"}, "cduser"))
+        if users and isinstance(P.get("userList"), dict):
+            P["userList"] = {k: u for k, u in P["userList"].items() if k not in users} or []
+
+    def set_escalate(self, n: dict, items) -> None:
+        """Troca os escalonamentos por prazo da etapa pelos de items ([] ou null tira todos)."""
+        esc = spec.escalate({"name": _label(n), "escalate": items})
+        self.drop_deadlines(n["cdstruct"])
+        lists, rows, notify = spec.deadlines(n["cdstruct"], esc, self.nid, self.team, self.user)
+        P = self.P
+        if rows:
+            P["deadlineList"] = {**_dict(P.get("deadlineList")), **lists}
+            P["structDeadlineList"] = [*(P.get("structDeadlineList") or []), *rows]
+        if notify:
+            P["deadlineNotifyList"] = {**_dict(P.get("deadlineNotifyList")), **notify}
 
     def set_executor(self, n: dict, ex) -> None:
         ex, field = spec.executor(ex, f"etapa '{_label(n)}'")
@@ -630,6 +683,8 @@ class _Patch:
             lane = self.P["laneList"].get(n.get("cdlane"), {}).get("nmlane")
             self.warn.append(f"'{label}' continua na raia '{lane}' (o desenho não muda; se a raia é de outro executor, "
                              "mova a etapa pelo SE)")
+        if "escalate" in props:
+            self.set_escalate(n, props["escalate"])
 
     def add_step(self, after: str, step: dict, action: str | None = None) -> None:
         P = self.P
@@ -677,6 +732,8 @@ class _Patch:
             P[k] += [{**copy.deepcopy(r), "cdstruct": n["cdstruct"]} for r in P[k] if r["cdstruct"] == tpl["cdstruct"]]
         self.set_notify(n, step.get("notify"), minutes != "0")
         self.set_executor(n, step.get("executor") or "iniciador")
+        if step.get("escalate"):
+            self.set_escalate(n, step["escalate"])
         if (n["fgexecutortype"], n.get("cdteam"), n.get("cdformulaexecutor")) != (x.get("fgexecutortype"), x.get("cdteam"), None):
             lane = P["laneList"].get(n["cdlane"], {}).get("nmlane")
             self.warn.append(f"'{name}' ficou na raia '{lane}', abaixo de '{_label(x)}'; o executor é o pedido em 'executor' "
@@ -875,8 +932,9 @@ def patch_process(doc: dict, changes: list[dict] | dict, form_doc: dict | None =
     changes: lista aplicada em ordem; cada item tem uma das chaves (etapa = nome ou identificador):
       {"rename_step": {"<etapa>": "Novo nome"}}   etapa gerada pelo MCP (identificador = nome) troca também o
          identificador: regras do formulário com {"step": "<antigo>"} precisam acompanhar (o aviso lista as que citam).
-      {"set_step": {"<etapa>": {"executor": ..., "deadline": ..., "description": ..., "notify": ...}}}   mesmos
-         formatos do build_process; deadline null tira o prazo. A etapa fica na raia em que está.
+      {"set_step": {"<etapa>": {"executor": ..., "deadline": ..., "description": ..., "notify": ..., "escalate": [...]}}}
+         mesmos formatos do build_process; deadline null tira o prazo; escalate troca todos os escalonamentos da
+         etapa ([] ou null tira). A etapa fica na raia em que está.
       {"add_step": {"after": "<etapa>", "action": "<botão ou ramo de after>", "step": {etapa do build_process}}}
          a saída escolhida de after (sem "action": a única, ou a única que não termina o processo) passa a entrar na
          etapa nova; sem "actions", a nova ganha "Avançar" para onde aquela saída ia. Entra logo abaixo de after,

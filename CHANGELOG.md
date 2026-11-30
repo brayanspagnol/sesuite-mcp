@@ -4,6 +4,25 @@ Todas as mudanças relevantes do sesuite-mcp. O formato segue o [Keep a Changelo
 e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/). Antes da 1.0, uma versão menor
 (0.x.0) pode mudar parâmetros de ferramentas.
 
+## [0.5.0] - 2026-11-30
+
+### Adicionado
+
+- Escalonamento por prazo nas etapas (`escalate`): depois de um tempo na etapa, avisa e/ou passa a tarefa para o
+  iniciador, o gestor do iniciador, o gestor do executor, uma equipe ou um usuário (pela matrícula). Vale no
+  gerador e no `se_patch_process`, e aparece na documentação do processo. A troca automática de executor foi
+  conferida no SE (disparo no minuto do vencimento).
+
+### Alterado
+
+- O processo gerado mantém o servidor de e-mail do modelo sempre que houver algum aviso por e-mail (etapa de
+  mensagem, `notify`, `escalate` ou `process_mail`), como os processos feitos no SE.
+
+### Conhecido
+
+- O e-mail do aviso de escalonamento (e o aviso de início de etapa) não apareceu no histórico de e-mails do SE
+  nos testes; a troca de executor funciona.
+
 ## [0.4.0] - 2026-11-30
 
 ### Adicionado
@@ -144,6 +163,7 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 - Liberação de revisão, início de workflow, tarefas e execução de etapas.
 - Documentação em Markdown de processos e formulários; guia do agente (skill, prompt e recursos MCP).
 
+[0.5.0]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.2.1...v0.3.0
