@@ -58,6 +58,19 @@ def _profile_holder(profile_dir: Path) -> int | None:
         return None
 
 
+def _orphan_of_profile(pid: int, profile_dir: Path) -> bool:
+    """O navegador que segura o perfil é do MCP e ficou sem o servidor que o abriu (Linux: /proc). Um servidor vivo
+    mantém o driver do Playwright como pai do navegador; sem ele, o navegador é sobra de um servidor que morreu."""
+    try:
+        if str(profile_dir) not in Path(f"/proc/{pid}/cmdline").read_bytes().decode(errors="replace"):
+            return False
+        ppid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
+        parent = Path(f"/proc/{ppid}/cmdline").read_bytes().decode(errors="replace")
+    except (OSError, ValueError, IndexError):
+        return False
+    return "playwright" not in parent
+
+
 class Session:
     def __init__(self, base_url: str, profile_dir: str | None = None, executable: str | None = None):
         self.base_url = base_url.rstrip("/")
@@ -87,6 +100,13 @@ class Session:
             await self.close()
         self.profile_dir.mkdir(parents=True, exist_ok=True)
         holder = _profile_holder(self.profile_dir)
+        if holder and _orphan_of_profile(holder, self.profile_dir):  # sobra de um servidor anterior: fecha
+            os.kill(holder, 15)
+            for _ in range(20):
+                await asyncio.sleep(0.25)
+                if not _profile_holder(self.profile_dir):
+                    break
+            holder = _profile_holder(self.profile_dir)
         if holder:
             raise RuntimeError(f"o perfil do navegador do MCP já está aberto (processo {holder}); "
                                "feche a janela do SE Suite aberta anteriormente e tente de novo")
