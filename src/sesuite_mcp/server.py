@@ -8,8 +8,8 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-from . import (api, designer, docs, form_builder, form_patch, preview, process_builder, process_patch, revision,
-               security, workflow)
+from . import (api, designer, docs, form_builder, form_patch, instances, preview, process_builder, process_patch,
+               revision, security, workflow)
 from . import rules as formrules
 from .api import SEError
 from .browser import Session
@@ -399,9 +399,29 @@ async def se_open_revision(kind: str, identifier: str, save_to: str | None = Non
     return out
 
 
+@tool(annotations=READ_ONLY)
+async def se_find_instances(process: str | None = None, status: str | list[str] | None = None,
+                            title: str | None = None, identifier: str | None = None,
+                            started_after: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
+    """Busca instâncias de workflow, em andamento ou já encerradas, da mais nova para a mais antiga (a mesma
+    consulta da tela Workflow do SE; só mostra o que o usuário logado pode ver nela).
+
+    process: identificador do processo (ex.: "ZZ-TCLAUDE-DS"). status: "em andamento", "suspensa", "cancelada"
+    ou "encerrada" (um ou lista; a encerrada traz em workflow_status se terminou finalizada ou cancelada).
+    title / identifier: trecho do título ou do identificador (ex.: "SPE-0024" acha várias). started_after:
+    "AAAA-MM-DD". Cada item: identifier, record_key, title, process, status, workflow_status, started, finished,
+    starter e enabled_steps (etapa e executor). Se vierem `limit` itens, pode haver mais.
+
+    Serve para achar instâncias de teste a limpar com se_delete(kind="instance", identifier=<record_key>), que
+    exclui uma por vez e sem volta: confira o identificador exato e o título "(pode excluir)" de cada uma antes,
+    e confirme com o usuário qualquer instância que não seja de teste.
+    """
+    return await instances.find_instances(session(), process, status, title, identifier, started_after, limit)
+
+
 @tool(annotations=DESTRUCTIVE)
 async def se_delete(kind: str, identifier: str, justification: str = "Excluído pelo sesuite-mcp") -> dict[str, Any]:
-    """EXCLUI de verdade, sem volta: kind "instance" (identifier = record_key da instância, ver se_my_tasks ou o
+    """EXCLUI de verdade, sem volta: kind "instance" (identifier = record_key da instância, ver se_find_instances ou o
     retorno de se_start_workflow; exige justificativa e a permissão de excluir instâncias), "process" (pelo
     identificador; o SE recusa se ainda houver instâncias: exclua-as antes) ou "form" (pelo identificador; o SE
     recusa se estiver em uso). Use para limpar artefatos de teste; para qualquer outra coisa, confirme com o

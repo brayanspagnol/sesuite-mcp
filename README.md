@@ -158,6 +158,7 @@ cair mesmo assim, chame `se_login`: a janela volta para a tela de login, sem rei
 | `se_patch_form` | Altera campos de um formulário exportado mantendo layout e regras | |
 | `se_open_revision` | Abre uma revisão nova de formulário ou processo homologado | ✅ |
 | `se_release_form` | Libera a revisão do formulário (e renomeia, se pedido) | ✅ |
+| `se_find_instances` | Busca instâncias (em andamento ou encerradas) por processo, situação, título ou data | ✅ |
 | `se_delete` | Exclui instância, processo ou formulário (para limpar testes) | ✅ |
 | `se_process_security` | Lê a lista de segurança do processo (quem inicia, vê e altera) | ✅ |
 | `se_set_process_security` | Grava a lista de segurança do processo a partir de entradas declarativas | ✅ |

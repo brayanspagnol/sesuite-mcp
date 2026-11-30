@@ -4,6 +4,18 @@ Todas as mudanças relevantes do sesuite-mcp. O formato segue o [Keep a Changelo
 e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/). Antes da 1.0, uma versão menor
 (0.x.0) pode mudar parâmetros de ferramentas.
 
+## [0.3.1] - 2026-11-30
+
+### Adicionado
+
+- `se_find_instances`: busca instâncias de workflow, em andamento ou encerradas, por processo, situação, título,
+  identificador ou data de início (a consulta da tela Workflow do SE), com a record_key para `se_delete`.
+
+### Corrigido
+
+- O navegador do MCP que ficava aberto depois que o servidor morria bloqueava o próximo início ("perfil já está
+  aberto"): agora o MCP fecha essa sobra e segue; um servidor ainda ativo continua protegido.
+
 ## [0.3.0] - 2026-11-30
 
 ### Adicionado
@@ -109,6 +121,7 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 - Liberação de revisão, início de workflow, tarefas e execução de etapas.
 - Documentação em Markdown de processos e formulários; guia do agente (skill, prompt e recursos MCP).
 
+[0.3.1]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.1.0...v0.2.0

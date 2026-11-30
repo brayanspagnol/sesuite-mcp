@@ -151,7 +151,8 @@ Confira com `se_preview_process` antes de importar.
    (cria uma nova revisão) e libere. Não crie um artefato novo a cada tentativa.
 5. Deixe claro no título das instâncias e nos nomes que são testes ("pode excluir").
 6. Não deixe testes duplicados: cenário novo entra como revisão do mesmo formulário e processo de teste. Para
-   limpar, `se_delete`: primeiro as instâncias (`kind="instance"`, pela record_key), depois o processo e o
+   limpar: `se_find_instances(process=..., title="pode excluir")` lista as instâncias (inclusive encerradas) com a
+   record_key; `se_delete` exclui primeiro as instâncias (`kind="instance"`, uma por vez), depois o processo e o
    formulário. Excluir é definitivo: só artefatos de teste, ou o item exato que o usuário confirmou.
 
 Exemplo completo e testado no SE (kanban com 8 colunas, decisão, executor pelo campo, matriz por etapa,
