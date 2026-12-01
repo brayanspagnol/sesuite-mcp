@@ -167,7 +167,7 @@ llama a `se_login`: la ventana vuelve a la pantalla de inicio de sesión, sin re
 | `se_open_revision` | Abre una revisión nueva de un formulario o proceso homologado | ✅ |
 | `se_release_form` | Libera la revisión del formulario (y lo renombra, si se pide) | ✅ |
 | `se_find_instances` | Busca instancias (en curso o cerradas) por proceso, situación, título o fecha | ✅ |
-| `se_delete` | Elimina una instancia, proceso o formulario (para limpiar pruebas) | ✅ |
+| `se_delete` | Elimina una instancia, proceso, formulario o fuente REST (para limpiar pruebas) | ✅ |
 | `se_process_security` | Lee la lista de seguridad del proceso (quién inicia, ve y modifica) | ✅ |
 | `se_set_process_security` | Guarda la lista de seguridad del proceso a partir de entradas declarativas | ✅ |
 | `se_modeling_access` | Indica si el usuario tiene acceso al modelado de procesos y de formularios | ✅ |

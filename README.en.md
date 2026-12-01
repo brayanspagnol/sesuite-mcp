@@ -163,7 +163,7 @@ screen, without restarting the server.
 | `se_open_revision` | Opens a new revision of an approved form or process | ✅ |
 | `se_release_form` | Releases the form revision (and renames it, if requested) | ✅ |
 | `se_find_instances` | Searches instances (in progress or closed) by process, status, title or date | ✅ |
-| `se_delete` | Deletes an instance, process or form (to clean up tests) | ✅ |
+| `se_delete` | Deletes an instance, process, form or REST source (to clean up tests) | ✅ |
 | `se_process_security` | Reads the process security list (who starts, views and edits) | ✅ |
 | `se_set_process_security` | Writes the process security list from declarative entries | ✅ |
 | `se_modeling_access` | Tells whether the user has access to process and form modeling | ✅ |

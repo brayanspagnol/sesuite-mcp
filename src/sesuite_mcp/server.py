@@ -458,8 +458,8 @@ async def se_find_instances(process: str | None = None, status: str | list[str] 
 async def se_delete(kind: str, identifier: str, justification: str = "Excluído pelo sesuite-mcp") -> dict[str, Any]:
     """EXCLUI de verdade, sem volta: kind "instance" (identifier = record_key da instância, ver se_find_instances ou o
     retorno de se_start_workflow; exige justificativa e a permissão de excluir instâncias), "process" (pelo
-    identificador; o SE recusa se ainda houver instâncias: exclua-as antes) ou "form" (pelo identificador; o SE
-    recusa se estiver em uso). Use para limpar artefatos de teste; para qualquer outra coisa, confirme com o
+    identificador; o SE recusa se ainda houver instâncias: exclua-as antes), "form" (pelo identificador; o SE
+    recusa se estiver em uso) ou "rest_source" (fonte de dados REST pelo identificador; recusa se estiver em uso). Use para limpar artefatos de teste; para qualquer outra coisa, confirme com o
     usuário o item exato antes de chamar."""
     s = session()
     if kind == "instance":
@@ -468,7 +468,9 @@ async def se_delete(kind: str, identifier: str, justification: str = "Excluído 
         return await revision.delete_process(s, identifier)
     if kind == "form":
         return await revision.delete_form(s, identifier)
-    raise ValueError('kind deve ser "instance", "process" ou "form"')
+    if kind == "rest_source":
+        return await datasource.delete_rest_source(s, identifier)
+    raise ValueError('kind deve ser "instance", "process", "form" ou "rest_source"')
 
 
 @tool(annotations=READ_ONLY)

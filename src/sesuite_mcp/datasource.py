@@ -231,3 +231,19 @@ async def configure_system_steps(s: Session, identifier: str, P: dict) -> list[d
         except (SEError, ValueError, KeyError) as e:
             out.append({"step": spec["step"], "error": str(e)})
     return out
+
+
+async def delete_rest_source(s: Session, identifier: str) -> dict:
+    """Exclui uma fonte REST pelo identificador exato, como a tela do DI001; recusa se o SE disser que está em uso."""
+    src = next((d for d in await rest_sources(s) if d.get("identifier") == identifier), None)
+    if not src:
+        raise SEError(f"fonte REST '{identifier}' não existe (ou o usuário não a vê)")
+    body = {"json": json.dumps([{"oids": [src["oid"]]}])}
+    used = json.loads((await s.request("POST", "/softexpert/json2/RestDataSourceLogic/countDataSourcesByOids",
+                                       form=body))["body"]).get("results") or ["0"]
+    if used[0] not in ("0", 0):  # a tela pede confirmação extra nesse caso
+        raise SEError(f"a fonte REST '{identifier}' está em uso ({used[0]}); não excluída")
+    await s.request("POST", "/softexpert/json2/RestDataSourceLogic/deleteDataSourcesByIds", form=body)
+    if any(d.get("identifier") == identifier for d in await rest_sources(s)):
+        raise SEError(f"o SE não excluiu a fonte REST '{identifier}'")
+    return {"deleted": identifier}
