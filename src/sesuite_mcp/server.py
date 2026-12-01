@@ -1,12 +1,14 @@
 """Servidor MCP do SoftExpert SE Suite."""
 import functools
 import inspect
+import os
 from pathlib import Path
 from typing import Any
 
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
+from pydantic import BaseModel, Field
 
 from . import (api, datasource, designer, docs, form_builder, form_patch, instances, preview, process_builder,
                process_patch, revision, security, workflow)
@@ -18,7 +20,9 @@ from .formats import procx, seform
 GUIDE = Path(__file__).parent / "skill" / "SKILL.md"
 DOCS = Path(__file__).resolve().parents[2] / "docs"  # presente quando roda a partir do repositório
 mcp = MCPServer("sesuite", instructions=(
-    "Servidor para criar formulários, regras, processos e workflows no SoftExpert SE Suite. Antes de criar algo, "
+    "Servidor para criar formulários, regras, processos e workflows no SoftExpert SE Suite. Toda ferramenta que grava "
+    "no SE pede confirmação ao usuário (se vier CONFIRMAÇÃO NECESSÁRIA, pergunte e só repita com confirmed=true "
+    "depois do sim). Antes de criar algo, "
     "leia o guia (prompt planejar_processo ou recurso sesuite://guia). Ordem: se_login, se_build_form, "
     "se_preview_form, se_import_form, se_form_rules, se_build_process, se_import_process, se_release_process, "
     "testes com se_start_workflow e se_execute_step. Use um único formulário e um único processo de teste e "
@@ -69,20 +73,57 @@ READ_ONLY = ToolAnnotations(read_only_hint=True)  # não muda nada no SE (pode g
 DESTRUCTIVE = ToolAnnotations(destructive_hint=True)
 
 
-def tool(fn=None, *, annotations: ToolAnnotations | None = None):
-    """Registra a ferramenta e devolve as falhas conhecidas como mensagem legível para o agente."""
+class _Ok(BaseModel):
+    confirmar: bool = Field(description="Marque para confirmar")
+
+
+async def _confirm(ctx: Context, question: str, confirmed: bool) -> None:
+    """Pergunta ao usuário antes de gravar no SE: pelo próprio cliente MCP (elicitation) quando ele suporta; senão
+    o agente tem de perguntar e chamar de novo com confirmed=true. SESUITE_CONFIRM=0 desliga (automação)."""
+    if os.environ.get("SESUITE_CONFIRM") == "0" or confirmed:
+        return
+    caps = ctx.client_capabilities
+    el = caps.elicitation if caps is not None else None
+    if el is not None and (el.form is not None or el.url is None):
+        r = await ctx.elicit(question, _Ok)
+        if r.action == "accept" and r.data and r.data.confirmar:
+            return
+        raise ToolError(f"Cancelado pelo usuário: {question}")
+    raise ToolError(f"CONFIRMAÇÃO NECESSÁRIA — pergunte ao usuário: \"{question}\" Só se ele disser sim, chame de "
+                    "novo com os mesmos argumentos e confirmed=true.")
+
+
+def tool(fn=None, *, annotations: ToolAnnotations | None = None, confirm=None):
+    """Registra a ferramenta e devolve as falhas conhecidas como mensagem legível para o agente. confirm(args) dá a
+    pergunta feita ao usuário antes de gravar no SE (a ferramenta ganha o parâmetro confirmed)."""
     if fn is None:
-        return functools.partial(tool, annotations=annotations)
+        return functools.partial(tool, annotations=annotations, confirm=confirm)
+    sig = inspect.signature(fn)
 
     @functools.wraps(fn)
-    async def wrapper(*args, **kwargs):
+    async def wrapper(*args, ctx: Context, confirmed: bool = False, **kwargs):
         try:
+            if confirm:
+                bound = sig.bind(*args, **kwargs)
+                bound.apply_defaults()
+                question = confirm(bound.arguments)
+                if question:
+                    await _confirm(ctx, question, confirmed)
             result = fn(*args, **kwargs)
             return await result if inspect.isawaitable(result) else result
+        except ToolError:
+            raise
         except (RuntimeError, ValueError, FileNotFoundError) as e:  # SEError e NotLoggedIn incluídos
             raise ToolError(str(e)) from e
         except Exception as e:  # sem isso o SDK devolve só "Error executing tool", sem a causa
             raise ToolError(f"{type(e).__name__}: {e}") from e
+    extra = [inspect.Parameter("ctx", inspect.Parameter.KEYWORD_ONLY, annotation=Context)]
+    if confirm:
+        extra.append(inspect.Parameter("confirmed", inspect.Parameter.KEYWORD_ONLY, default=False, annotation=bool))
+    params = list(sig.parameters.values())
+    wrapper.__signature__ = sig.replace(parameters=[p.replace(kind=inspect.Parameter.POSITIONAL_OR_KEYWORD)
+                                                    for p in params] + extra)
+    wrapper.__annotations__ = {**fn.__annotations__, "ctx": Context, **({"confirmed": bool} if confirm else {})}
     return mcp.tool(annotations=annotations)(wrapper)
 
 
@@ -223,7 +264,7 @@ def se_patch_process(process_procx: str, changes: list[dict], save_to: str,
     return {"saved": save_to, "warnings": warns}
 
 
-@tool(annotations=DESTRUCTIVE)
+@tool(annotations=DESTRUCTIVE, confirm=lambda a: f"Importar o processo do arquivo {Path(a['path']).name} no SE (cria uma revisão nova em andamento)?")
 async def se_import_process(path: str) -> dict[str, Any]:
     """Importa um .procx no SE Suite. O processo entra em revisão; libere com se_release_process.
     Com subprocesso, o import abre uma revisão nova em cada processo filho do arquivo, e ela é liberada aqui:
@@ -237,14 +278,14 @@ async def se_import_process(path: str) -> dict[str, Any]:
     return {k: r[k] for k in ("status", "children", "systems") if k in r}
 
 
-@tool(annotations=DESTRUCTIVE)
+@tool(annotations=DESTRUCTIVE, confirm=lambda a: f"Liberar a revisão em andamento do processo {a['identifier']}? Novas instâncias passam a usá-la.")
 async def se_release_process(identifier: str) -> dict[str, Any]:
     """Libera a revisão em andamento do processo (o mesmo que 'Aceitar revisão'), deixando-o pronto para instanciar.
     Confere na tela que a revisão saiu de andamento; recusa do SE vira erro com a mensagem dele."""
     return await workflow.release_process(session(), identifier)
 
 
-@tool(annotations=DESTRUCTIVE)
+@tool(annotations=DESTRUCTIVE, confirm=lambda a: f"Iniciar uma instância do processo {a['process_id']} com o título \"{a['title']}\"?")
 async def se_start_workflow(process_id: str, title: str) -> dict[str, Any]:
     """Inicia uma instância de workflow do processo. Devolve o número da instância e a record_key."""
     return await api.start_workflow(session(), process_id, title)
@@ -262,7 +303,7 @@ async def se_enabled_steps(record_key: str) -> list[dict]:
     return await workflow.enabled_steps(session(), record_key)
 
 
-@tool(annotations=DESTRUCTIVE)
+@tool(annotations=DESTRUCTIVE, confirm=lambda a: f"Executar a etapa {a['step'] or 'habilitada'} da instância {a['record_key']} com a ação \"{a['action']}\"?")
 async def se_execute_step(record_key: str, step: str | None = None, action: str = "Avançar",
                           values: dict[str, str | bool | int | float | list[dict]] | None = None,
                           ui: bool = True) -> dict[str, Any]:
@@ -282,7 +323,7 @@ async def se_execute_step(record_key: str, step: str | None = None, action: str 
     return await workflow.execute_step(session(), record_key, step, action, values, ui)
 
 
-@tool(annotations=DESTRUCTIVE)
+@tool(annotations=DESTRUCTIVE, confirm=lambda a: f"Passar a etapa {a['step']} da instância {a['record_key']} para {a['to']}? Ela sai de quem está com ela.")
 async def se_reassign_step(record_key: str, step: str, to: str | dict = "me",
                            justification: str = "Reatribuída pelo sesuite-mcp") -> dict[str, Any]:
     """Troca o executor de uma etapa habilitada, como o gestor do workflow (Gestão de workflow > Alterar executor):
@@ -353,7 +394,7 @@ def se_preview_process(path: str, save_to: str) -> str:
     return f"Desenho salvo em {save_to}."
 
 
-@tool(annotations=DESTRUCTIVE)
+@tool(annotations=DESTRUCTIVE, confirm=lambda a: f"Salvar o layout novo no formulário {Path(a['form_seform']).name} no SE?")
 async def se_update_form_layout(form_seform: str, new_layout_seform: str) -> dict[str, Any]:
     """Aplica um layout novo a um formulário que já existe no SE, sem criar outro formulário.
 
@@ -370,7 +411,7 @@ async def se_update_form_layout(form_seform: str, new_layout_seform: str) -> dic
     return {**r, "saved": form_seform}
 
 
-@tool(annotations=DESTRUCTIVE)
+@tool(annotations=DESTRUCTIVE, confirm=lambda a: (f"Substituir os itens da revisão em edição do formulário {a['into_form']} pelos do arquivo {Path(a['path']).name}?" if a['into_form'] else f"Criar no SE um formulário novo a partir de {Path(a['path']).name}?"))
 async def se_import_form(path: str, save_imported_to: str, into_form: str | None = None) -> dict[str, Any]:
     """Importa um .seform e salva o export do formulário já gravado no SE (use esse arquivo em
     se_build_process, se_form_rules e se_document_form).
@@ -434,7 +475,7 @@ async def se_export_form(identifier: str, save_to: str) -> dict[str, Any]:
     return {k: form[k] for k in ("idform", "nmform", "status", "editing", "cdrevision")} | {"saved": save_to}
 
 
-@tool(annotations=DESTRUCTIVE)
+@tool(annotations=DESTRUCTIVE, confirm=lambda a: f"Abrir uma revisão nova do {'formulário' if a['kind'] == 'form' else 'processo'} {a['identifier']}?")
 async def se_open_revision(kind: str, identifier: str, save_to: str | None = None) -> dict[str, Any]:
     """Abre uma revisão nova de um formulário ou processo homologado (o botão "Revisar" do SE); se já houver uma
     em edição, usa a mesma. A versão vigente continua valendo até a nova ser liberada.
@@ -478,7 +519,7 @@ async def se_find_instances(process: str | None = None, status: str | list[str] 
     return await instances.find_instances(session(), process, status, title, identifier, started_after, limit)
 
 
-@tool(annotations=DESTRUCTIVE)
+@tool(annotations=DESTRUCTIVE, confirm=lambda a: f"EXCLUIR de vez ({a['kind']}) {a['identifier']}? Não tem volta.")
 async def se_delete(kind: str, identifier: str, justification: str = "Excluído pelo sesuite-mcp") -> dict[str, Any]:
     """EXCLUI de verdade, sem volta: kind "instance" (identifier = record_key da instância, ver se_find_instances ou o
     retorno de se_start_workflow; exige justificativa e a permissão de excluir instâncias), "process" (pelo
@@ -506,7 +547,7 @@ async def se_process_security(identifier: str) -> dict[str, Any]:
     return await security.process_security(session(), identifier)
 
 
-@tool(annotations=DESTRUCTIVE)
+@tool(annotations=DESTRUCTIVE, confirm=lambda a: f"Gravar a nova lista de segurança do processo {a['identifier']} ({len(a['entries'])} entrada(s))?")
 async def se_set_process_security(identifier: str, entries: list[dict], allow_lockout: bool = False) -> dict[str, Any]:
     """Troca a lista de segurança do processo (grava na hora, sem revisão; vale para o processo e novas instâncias).
 
@@ -538,7 +579,7 @@ async def se_rest_sources(identifier: str | None = None) -> list[dict] | dict[st
     return await datasource.rest_sources(session())
 
 
-@tool()
+@tool(confirm=lambda a: f"Cadastrar no SE a fonte REST {a['identifier']} ({a['method']} {a['url']})?")
 async def se_create_rest_source(identifier: str, name: str, url: str, method: str = "POST",
                                 request_example: dict | list | None = None, response_example: dict | list | None = None,
                                 timeout: int = 1) -> dict[str, Any]:
@@ -559,7 +600,7 @@ async def se_modeling_access() -> dict[str, Any]:
     return await security.modeling_menus(session())
 
 
-@tool(annotations=DESTRUCTIVE)
+@tool(annotations=DESTRUCTIVE, confirm=lambda a: f"Liberar a revisão em edição do formulário {a['identifier']}? Os processos passam a usá-la.")
 async def se_release_form(identifier: str, name: str | None = None) -> dict[str, Any]:
     """Libera a revisão em edição do formulário (o mesmo que "Aceitar revisão" > Confirmar). Os processos que
     usam o formulário passam a abrir a revisão nova nas próximas etapas. name: novo nome do formulário (o import
@@ -568,7 +609,7 @@ async def se_release_form(identifier: str, name: str | None = None) -> dict[str,
     return {k: form[k] for k in ("idform", "nmform", "status", "cdrevision")}
 
 
-@tool(annotations=DESTRUCTIVE)
+@tool(annotations=DESTRUCTIVE, confirm=lambda a: None if a['dry_run'] else f"Gravar {len(a['rules'])} regra(s) no formulário {Path(a['form_seform']).name} no SE (substitui as do mesmo evento/campo)?")
 async def se_form_rules(form_seform: str, rules: list[dict], dry_run: bool = False) -> list[dict]:
     """Cria as regras do formulário a partir de uma descrição declarativa (sem escrever fórmula).
 
@@ -616,7 +657,7 @@ async def se_form_rules(form_seform: str, rules: list[dict], dry_run: bool = Fal
     return [{**res, "source": r["source"]} for res, r in zip(saved, built)] + ([{"avisos": warn}] if warn else [])
 
 
-@tool(annotations=DESTRUCTIVE)
+@tool(annotations=DESTRUCTIVE, confirm=lambda a: f"Gravar a regra de {a['event']} no formulário {Path(a['form_seform']).name} no SE?")
 async def se_form_rule(form_seform: str, event: str, rule: str, field: str | None = None) -> dict[str, Any]:
     """Cria ou substitui uma regra escrita na linguagem de fórmulas do SE (para o que se_form_rules não cobre).
 

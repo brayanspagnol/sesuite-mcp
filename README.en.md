@@ -267,6 +267,10 @@ update may change some of them; that is why every unexpected response becomes an
 ## Security
 
 - The MCP acts with the permissions of the logged-in user: everything it creates is recorded under that user's name.
+- Before writing to SE (importing, saving rules or layout, opening or releasing a revision, security, starting or
+  executing a step, reassigning, registering a source, deleting), the MCP asks the user. If the MCP client supports
+  confirmations (elicitation), the question shows up there; otherwise the agent gets the question and only goes on
+  after the user says yes. For automation, `SESUITE_CONFIRM=0` turns the questions off.
 - Passwords and cookies never leave the MCP browser.
 - Test in a staging environment first.
 - Real exports (`.seform`, `.procx`) may contain company data and are in `.gitignore`.

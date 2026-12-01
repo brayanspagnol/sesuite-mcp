@@ -8,6 +8,12 @@ description: Use ao criar ou alterar formulários, regras, processos ou workflow
 Este guia transforma um pedido em linguagem natural ("um chamado com triagem, atendimento e validação") num
 formulário bem desenhado, com regras, num processo publicado e testado. Siga as etapas na ordem.
 
+## Confirmação antes de gravar
+
+Toda ferramenta que grava no SE pergunta antes ("Liberar a revisão...?", "Importar...?"). Se a ferramenta devolver
+"CONFIRMAÇÃO NECESSÁRIA", repita a pergunta ao usuário com as palavras dela e só chame de novo com `confirmed=true`
+depois do "sim" dele; nunca preencha `confirmed=true` por conta própria. Uma confirmação vale só para aquela chamada.
+
 ## 1. Entender o pedido
 
 Antes de qualquer ferramenta, levante o que faltar (pergunte só o que não dá para deduzir):

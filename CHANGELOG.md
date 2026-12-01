@@ -4,6 +4,15 @@ Todas as mudanças relevantes do sesuite-mcp. O formato segue o [Keep a Changelo
 e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/). Antes da 1.0, uma versão menor
 (0.x.0) pode mudar parâmetros de ferramentas.
 
+## [0.13.0] - 2026-12-01
+
+### Adicionado
+
+- Confirmação antes de gravar no SE: importar, salvar regras ou layout, abrir ou liberar revisão, segurança, iniciar
+  ou executar etapa, reatribuir, cadastrar fonte REST e excluir perguntam ao usuário antes. Clientes MCP com
+  elicitation mostram a pergunta; nos outros a ferramenta devolve a pergunta ao agente e só segue com
+  `confirmed=true` depois do "sim" do usuário. `SESUITE_CONFIRM=0` desliga (automação).
+
 ## [0.12.0] - 2026-12-01
 
 ### Adicionado
@@ -274,6 +283,7 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 - Liberação de revisão, início de workflow, tarefas e execução de etapas.
 - Documentação em Markdown de processos e formulários; guia do agente (skill, prompt e recursos MCP).
 
+[0.13.0]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.9.1...v0.10.0

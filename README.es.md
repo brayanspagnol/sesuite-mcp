@@ -272,6 +272,10 @@ error explicativo.
 ## Seguridad
 
 - El MCP actúa con los permisos del usuario que inició sesión: todo lo que crea queda registrado a su nombre.
+- Antes de grabar en SE (importar, guardar reglas o diseño, abrir o liberar una revisión, seguridad, iniciar o
+  ejecutar una etapa, reasignar, registrar una fuente, eliminar), el MCP le pregunta al usuario. Si el cliente MCP
+  admite confirmaciones (elicitation), la pregunta aparece en él; si no, el agente recibe la pregunta y solo sigue
+  con el "sí" del usuario. Para automatización, `SESUITE_CONFIRM=0` desactiva las preguntas.
 - Las contraseñas y cookies nunca salen del navegador del MCP.
 - Prueba primero en un entorno de homologación.
 - Las exportaciones reales (`.seform`, `.procx`) pueden contener datos de la empresa y están en el `.gitignore`.
