@@ -2,6 +2,7 @@
 import re
 
 from .formats import procx, seform
+from .process_builder import SECRET
 from .process_spec import after_text
 from .rules import decode, existing_rules
 
@@ -57,6 +58,38 @@ def _escalations(P: dict, teams: dict) -> dict:
         if d.get("fgnewexecutertype"):
             parts.append("passa a etapa para " + who(d["fgnewexecutertype"], d.get("cdteam"), d.get("cduser")))
         out.setdefault(r["cdstruct"], []).append(f"após {when}: {'; '.join(parts) or 'sem ação'}")
+    return out
+
+
+def _integration(P: dict, n: dict, nodes: dict) -> list[str]:
+    """Atividade de sistema: fonte REST, o que envia (campo ou valor fixo), o que grava de volta e o caminho de erro."""
+    E = P.get("exportWebservice") or {}
+    w = (E.get("webserviceConfig") or {}).get(str(n.get("cdwsconfig"))) or {}
+    if w.get("fgtype") != "2":
+        return ["- Atividade de sistema" + (f" (integração {n['cdwsconfig']}, não REST)" if n.get("cdwsconfig") else "")]
+    src = (E.get("restDataSource") or {}).get(w.get("oidrestdatasource")) or {}
+    cols = {k: a.get("idname") for k, a in (E.get("attribute") or {}).items()}
+    rows = lambda k: sorted((r for r in (E.get(k) or {}).values() if str(r.get("cdws")) == str(w["cdws"])),
+                            key=lambda r: int(r.get("nrfield03") or 0))
+    def origin(r):  # valor fixo de segredo não aparece no documento
+        if r.get("fgtypefrom") == "2":
+            return "'***'" if SECRET.search(r["dsobjectpath"]) else f"'{r.get('nmvalue')}'"
+        a = r.get("oidattribute")
+        return f"campo `{cols.get(a, a)}`" if a else f"(origem tipo {r.get('fgtypefrom')})"
+    send = [f"{r['dsobjectpath']} ← {origin(r)}" for r in rows("requestParamConfig")]
+    recv = [f"{r['dsobjectpath']} → campo `{cols.get(r.get('oidattribute'), r.get('oidattribute'))}`"
+            for r in rows("responseParamConfig")]
+    out = [f"- Integração REST: fonte `{src.get('iddatasource') or w.get('oidrestdatasource')}`"
+           + (f" ({src['nmdatasource']})" if src.get("nmdatasource") else ""),
+           f"- Envia: {'; '.join(send) or 'nada'}", f"- Recebe: {'; '.join(recv) or 'nada'}"]
+    f = P["sequenceFlowList"].get(str(n.get("cdexceptionflow")))
+    if f and n.get("fgexceptionaction") == "3":
+        dst, seen = nodes.get(f["cdstructto"]), set()
+        while dst and dst["fgtype"] in ("40", "41") and dst["cdstruct"] not in seen:  # atravessa o par de links
+            seen.add(dst["cdstruct"])
+            nxt = next((g for g in P["sequenceFlowList"].values() if g["cdstructfrom"] == dst["cdstruct"]), None)
+            dst = nodes.get(nxt["cdstructto"]) if nxt else None
+        out.append(f"- Erro na chamada: segue para {_name(dst) if dst else '?'}")
     return out
 
 
@@ -145,6 +178,8 @@ def process_markdown(doc: dict) -> str:
                     cols = [marks.get(m, m) for m in re.findall(r"[0-9a-f]{32}_\d+", f.get("txformula") or "") if m in marks]
                     out.append(f"- Executor definido no formulário: matrícula do campo `{cols[0]}` (se vazio, o executor acima)"
                                if cols else "- Executor definido por fórmula")
+                if n.get("fgsystemactivity") == "1":
+                    out += _integration(P, n, nodes)
                 if forms.get(n["cdstruct"]):
                     out.append(f"- Formulário: {', '.join(forms[n['cdstruct']])}")
                 for a in sorted(actions.get(n["cdstruct"], []), key=lambda a: int(a.get("nrorder") or 0)):

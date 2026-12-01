@@ -50,7 +50,12 @@ async def rest_source(s: Session, identifier: str) -> dict:
                         headers={"Authorization": f"Bearer {await _token(s)}"})
     if r["status"] != 200:
         raise SEError(f"parâmetros da fonte '{identifier}': HTTP {r['status']}")
-    return {**src, "parameters": json.loads(r["body"])}
+    # o método (cada fonte tem um) só aparece no campo oculto da tela de configuração, aberta só para ver
+    page = (await s.request("GET", f"{await legacy_prefix(s)}{_DIR}datasource_configuration_frame.php?action=2"
+                                   f"&oiddatasource={src['oid']}&editPerm=1&view=1"))["body"]
+    m = re.search(r"""name\s*=\s*["']methodoid["'][^>]*value\s*=\s*["']([0-9a-fA-F]{32})""", page) or \
+        re.search(r"""value\s*=\s*["']([0-9a-fA-F]{32})["'][^>]*name\s*=\s*["']methodoid""", page)
+    return {**src, "method_oid": m and m[1], "parameters": json.loads(r["body"])}
 
 
 async def _step(s: Session, pre: str, name: str, form: str, oid: str, values: dict) -> str:

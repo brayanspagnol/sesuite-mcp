@@ -4,6 +4,26 @@ Todas as mudanças relevantes do sesuite-mcp. O formato segue o [Keep a Changelo
 e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/). Antes da 1.0, uma versão menor
 (0.x.0) pode mudar parâmetros de ferramentas.
 
+## [0.8.0] - 2026-12-01
+
+### Adicionado
+
+- Fontes de dados REST do SE (menu DI001): `se_rest_sources` lista as fontes ou lê os parâmetros de envio e de
+  retorno de uma; `se_create_rest_source` cadastra uma fonte a partir de exemplos JSON do envio e da resposta,
+  sem credencial. Testado com um webhook do N8N criado pelo MCP do N8N.
+- A documentação do processo mostra as atividades de sistema (fonte REST, o que envia, o que grava de volta e o
+  caminho de erro), com valores fixos de senha ou token mascarados.
+- README em inglês e espanhol, e seção sobre integração REST (N8N e outros serviços).
+
+### Alterado
+
+- `se_patch_process` recusa alterar uma atividade de sistema (integração) de um processo existente.
+
+### Conhecido
+
+- Gerar atividade de sistema no processo ainda não funciona: o import do SE aceita o arquivo, mas descarta a
+  integração da etapa. Por isso o `se_build_process` ainda não oferece essa etapa.
+
 ## [0.7.0] - 2026-12-01
 
 ### Adicionado
@@ -197,6 +217,7 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 - Liberação de revisão, início de workflow, tarefas e execução de etapas.
 - Documentação em Markdown de processos e formulários; guia do agente (skill, prompt e recursos MCP).
 
+[0.8.0]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.5.0...v0.5.1

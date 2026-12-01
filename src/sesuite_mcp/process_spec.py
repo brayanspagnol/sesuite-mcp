@@ -13,6 +13,7 @@ PROCESS_MAIL = {"start": "fgmailstartmanager", "finish": "fgmailfinishuser", "ca
 SECURITY_KEYS = {"manager", "owner", "inherit_type", "instances"}
 # etapa que inicia outro processo (subprocesso): espera o filho terminar, passa o formulário, mesmo iniciador
 SUBPROCESS_FLAGS = ("wait", "share_form", "copy_starter")
+SYSTEM_ACTION = "Execução de atividade de sistema"  # o único botão da atividade de sistema, como nos reais
 EXEC_STARTER, EXEC_TEAM = "4", "1"  # executor = iniciador do workflow | equipe
 EXEC_MANAGER = "13"  # executor = gestor do iniciador (visto em processo real; não testado em execução)
 # escalonamento por prazo (gn_deadline): unidade do SE (fgdurationunit) e minutos por unidade; minutos e horas vão
@@ -225,6 +226,8 @@ def plan(steps: list[dict], security: dict | None, process_mail: dict | None) ->
         raise ValueError("o processo precisa começar por uma etapa, não por uma decisão ou mensagem")
     if "subprocess" in steps[0]:
         raise ValueError("o processo precisa começar por uma etapa de pessoa, não por um subprocesso")
+    if "system" in steps[0]:
+        raise ValueError("o processo precisa começar por uma etapa de pessoa, não por uma atividade de sistema")
     out = []
     for i, s in enumerate(steps):
         nxt = names[i + 1] if i + 1 < len(steps) else FINISHED
@@ -248,6 +251,19 @@ def plan(steps: list[dict], security: dict | None, process_mail: dict | None) ->
                                  "'wait': bool, 'share_form': bool, 'copy_starter': bool, 'to': '<próxima>'} "
                                  "(sem actions, executor, prazo ou avisos: a etapa só inicia o filho)")
             outs = [{"to": s.get("to", nxt)}]
+        elif "system" in s:
+            sy = s["system"]
+            if (set(s) - {"name", "system", "on_error", "to"} or not isinstance(sy, dict)
+                    or set(sy) - {"source", "send", "receive"} or not isinstance(sy.get("source"), str)
+                    or not sy["source"].strip() or not isinstance(sy.get("send", {}), dict)
+                    or not isinstance(sy.get("receive", {}), dict) or not isinstance(s.get("on_error", ""), str)
+                    or not isinstance(s.get("to", nxt), str)):
+                raise ValueError(f"atividade de sistema '{s['name']}': {{'system': {{'source': '<fonte REST>', 'send': "
+                                 "{'<parâmetro>': '<campo>' | {'value': <fixo>}}, 'receive': {'<parâmetro>': '<campo>'}}, "
+                                 "'on_error': '<etapa de pessoa>', 'to': '<próxima>'} (sem actions, executor, prazo ou avisos)")
+            outs = [{"name": SYSTEM_ACTION, "to": s.get("to", nxt)}]
+            if s.get("on_error"):  # caminho de exceção: a chamada falhou (HTTP de erro, tempo esgotado)
+                outs.append({"to": s["on_error"], "error": True})
         else:
             outs = s.get("actions") or [{"name": "Avançar", "to": nxt}]
         for a in outs:
@@ -264,8 +280,11 @@ def plan(steps: list[dict], security: dict | None, process_mail: dict | None) ->
         todo += nexts[n]
     if lost := [n for n in names if n not in seen]:
         raise ValueError(f"nenhum caminho leva a: {', '.join(lost)} (aponte uma ação ou ramo para elas)")
-    auto = {s["name"] for s, _ in out
-            if "decision" in s or "message" in s or ("subprocess" in s and not s.get("wait", True))}
+    auto = {s["name"] for s, _ in out if "decision" in s or "message" in s or "system" in s
+            or ("subprocess" in s and not s.get("wait", True))}
+    human = {s["name"] for s, _ in out if s["name"] not in auto and "subprocess" not in s}
+    if bad := [(s["name"], s["on_error"]) for s, _ in out if "system" in s and s.get("on_error") and s["on_error"] not in human]:
+        raise ValueError(f"on_error leva a uma etapa de pessoa (o erro precisa de alguém para tratar): {bad}")
 
     def loops(n, path):  # decisões, mensagens e subprocessos sem espera em laço sem etapa humana giram sem parar
         if n in path:
@@ -292,7 +311,7 @@ def plan(steps: list[dict], security: dict | None, process_mail: dict | None) ->
     mail = {} if process_mail is None else process_mail
     if not isinstance(mail, dict) or set(mail) - set(PROCESS_MAIL) or not all(isinstance(v, bool) for v in mail.values()):
         raise ValueError("process_mail: {'start': bool, 'finish': bool, 'cancel': bool}")
-    acts = [s for s in steps if "decision" not in s and "message" not in s and "subprocess" not in s]
+    acts = [s for s in steps if "decision" not in s and "message" not in s and "subprocess" not in s]  # e sistema
     if odd := [s["name"] for s in steps if s not in acts and "escalate" in s]:
         raise ValueError(f"escalate vale só em etapa de pessoa (atividade), não em decisão ou mensagem: {odd}")
     notify = {s["name"]: _notify(s) for s in acts}

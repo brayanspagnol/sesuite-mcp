@@ -624,6 +624,9 @@ class _Patch:
         if n.get("activitytype") == "1":  # o registro dela é o do filho embutido no pacote
             raise ValueError(f"'{_label(n)}' é uma etapa de subprocesso: o se_patch_process ainda não altera essa etapa "
                              "(gere o processo de novo com se_build_process)")
+        if n.get("fgsystemactivity") == "1":  # a integração (exportWebservice) e o caminho de erro dependem dela
+            raise ValueError(f"'{_label(n)}' é uma atividade de sistema (integração): o se_patch_process ainda não altera "
+                             "essa etapa (gere o processo de novo com se_build_process)")
 
     def records(self, n: dict) -> tuple[dict, dict]:
         a = self.P["activityList"].get(n.get("cdactivity")) or {}

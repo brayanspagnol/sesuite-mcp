@@ -5,7 +5,8 @@ ACT, START, END, XOR, LINK_SEND, LINK_RECV, MSG = "1", "5", "34", "9", "40", "41
 # fim vermelho; links azuis sem borda e, para cancelar, vermelhos
 STYLE = {ACT: ("#8FD9ED", "#0078B3", "2"), XOR: ("#F9C590", "#CB7000", "4"), START: ("#FBEE8C", "#D1AB00", "2"),
          END: ("#F3A28A", "#B02200", "2"), "link": ("#8FD9ED", "#FFFFFF", "0"), "cancel": ("#F3A28A", "#B02200", "2"),
-         "sub": ("#E5E5E5", "#CCCCCC", "2")}  # subprocesso: caixa cinza, como nos reais
+         "sub": ("#E5E5E5", "#CCCCCC", "2"),  # subprocesso: caixa cinza, como nos reais
+         "system": ("#CCCCCC", "#999999", "2")}  # atividade de sistema (integração), como nos reais
 BELOW, ABOVE, CENTER = "11", "13", "9"  # posição do rótulo (fgposlabel): abaixo, acima, dentro
 LANE_W, CANCEL_W, ROW_H, AW, AH, EV, LABEL_W = 340, 240, 190, 130, 80, 40, 100
 

@@ -30,6 +30,17 @@ OWNER = ("fgctrlmanager", "cdteammanager", "cdrolemanager", "cdusermanager", "cd
 # campos de atividade comum que o subprocesso deixa vazios (como nos exports do SE)
 SUB_EMPTY = ("fgapplicationtype", "fgnotification", "fgsynchronizedact", "fgdynamicexecutor", "fgvalueattribexec", "fgloop",
              "fgcompensation", "fgshowonlyform", "fgcauseanalysis", "fgdynamicduration")
+# atividade de sistema (integração REST): partes do exportWebservice que o gerador preenche, onde vai cada parâmetro e
+# que tipo de campo combina com cada tipo de parâmetro (coluna: fgtypeattribute; texto aceita qualquer um)
+WS_KEYS = ("webserviceConfig", "restDataSource", "restMethod", "requestParamConfig", "responseParamConfig",
+           "requestParamConfigByPath", "responseParamConfigByPath", "attribute", "entity")
+SEND_PARAMS = ("REQUEST_BODY", "QUERY", "HEADER", "PATH")
+COLUMN_KIND = {"1": "texto", "2": "texto", "3": "número", "4": "número", "5": "hora", "6": "data", "7": "caixa de seleção"}
+PARAM_KIND = {"STRING": "texto", "NUMERIC": "número", "DECIMAL": "número", "DATE": "data", "BOOLEAN": "caixa de seleção"}
+REST_SOURCE = ("dsaccesstokenurl", "dstokenjwt", "dsurl", "dtinsert", "dtupdate", "fgauthtype", "fgenabled", "fgtemplate",
+               "fgusesuitedomain", "flphoto", "iddatasource", "nmbasicpassword", "nmbasicuser", "nmclientid", "nmclientsecret",
+               "nmdatasource", "nmscope", "nmuserupd", "nrtimeout", "nrversion", "oid", "oidcredential", "oidpermission")
+SECRET = re.compile(r"senha|token|secret|password|passwd|authorization", re.I)  # valor fixo disso não vai no processo
 # listas do modelo que o processo gerado não usa, pelo campo que as cita: apps externos, webservices (a fonte REST
 # leva segredos), prazos com escalonamento, rotas de aprovação, checklists, cargos e usuários
 INHERITED = {"cdextapp": ("extAppList", "extAppParamsList", "_codeExtAppList"), "cdwsconfig": ("exportWebservice",),
@@ -57,7 +68,7 @@ def build_linear(template: dict, identifier: str, name: str, steps: list[str], f
 
 def build_process(template: dict, identifier: str, name: str, steps: list[dict], form_doc: dict,
                   description: str | None = None, security: dict | None = None,
-                  process_mail: dict | None = None, children: dict | None = None) -> dict:
+                  process_mail: dict | None = None, children: dict | None = None, sources: dict | None = None) -> dict:
     """Processo com raias por executor e o formulário `form_doc` em todas as etapas.
 
     steps: [{"name": "Triagem", "executor": {"team": "TI*", "name": "Equipe TI"},
@@ -85,6 +96,10 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
     dados do formulário), "copy_starter": true (mesmo iniciador), "to": "<próxima>"}, sem botões nem executor.
     children (argumento): {"<identificador do filho>": export .procx do filho, já lido}; o export completo vai junto
     no pacote (sem ele o import do SE descarta a etapa calado) e o import abre uma revisão nova do filho.
+    Atividade de sistema (chama uma fonte REST já cadastrada no SE): {"name": "Enviar ao N8N", "system": {"source":
+    "<fonte>", "send": {"<parâmetro>": "<campo>" | {"value": <fixo>}}, "receive": {"<parâmetro>": "<campo>"}},
+    "on_error": "<etapa de pessoa>", "to": "<próxima>"}; só parâmetros de primeiro nível, campo do formulário de tipo
+    compatível, valor fixo nunca é segredo. sources (argumento): {"<fonte>": datasource.rest_source(...)}.
     description (argumento): descrição do processo.
     process_mail (argumento): {"start": bool, "finish": bool, "cancel": bool}: e-mails do próprio SE ao iniciar
     (para o responsável pelo processo, security.owner), ao encerrar (para o iniciador) e ao cancelar (iniciador,
@@ -112,7 +127,7 @@ def build_process(template: dict, identifier: str, name: str, steps: list[dict],
     form = seform.form_refs(form_doc)
     plan = process_spec.plan(steps, security, process_mail)
     kids = _children(plan.steps, identifier, children)
-    b = _Build(template, form_doc, form, plan, kids)
+    b = _Build(template, form_doc, form, plan, kids, sources)
     b.add_lanes()
     b.add_nodes()
     b.add_edges()
@@ -176,6 +191,20 @@ def _drop_inherited(P: dict) -> None:
                 P[k] = {x: [] for x in P[k]} if k == "exportWebservice" else []
 
 
+def _fixed(p: dict, v, what: str) -> str:
+    """Valor fixo de um parâmetro, no tipo dele, como o SE grava (texto)."""
+    t = p.get("type")
+    ok = (t == "STRING" and isinstance(v, (str, int, float)) and not isinstance(v, bool)
+          or t == "NUMERIC" and isinstance(v, int) and not isinstance(v, bool)
+          or t == "DECIMAL" and isinstance(v, (int, float)) and not isinstance(v, bool)
+          or t == "BOOLEAN" and isinstance(v, bool)
+          or t == "DATE" and isinstance(v, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", v))
+    if not ok:
+        raise ValueError(f"{what}: {v!r} não é {t} (STRING: texto, NUMERIC: inteiro, DECIMAL: número, BOOLEAN: true/false, "
+                         "DATE: 'AAAA-MM-DD')")
+    return ("true" if v else "false") if t == "BOOLEAN" else str(v)
+
+
 def _style(n, kind, pos, label_w):
     fill, border, size = STYLE[kind]
     n.update(nmcolor=fill, nmbordercolor=border, nrbordersize=size, nrfontsize="12", fgposlabel=pos,
@@ -186,7 +215,8 @@ class _Build:
     """Processo em construção a partir do modelo e do plano das etapas. As fases rodam na ordem de build_process;
     os códigos temporários (nid) saem na ordem em que as fases os pedem."""
 
-    def __init__(self, template: dict, form_doc: dict, form: dict, plan: process_spec.Plan, kids: dict):
+    def __init__(self, template: dict, form_doc: dict, form: dict, plan: process_spec.Plan, kids: dict,
+                 sources: dict | None = None):
         self.form_doc, self.form, self.names, self.plan = form_doc, form, plan.names, plan.steps
         self.notify_of, self.sec, self.instances, self.mail = plan.notify, plan.security, plan.instances, plan.mail
         self.escalate_of = plan.escalate
@@ -232,6 +262,83 @@ class _Build:
         self.link_tpl = {t: next((v for v in structs.values() if v["fgtype"] == t), None) for t in (LINK_SEND, LINK_RECV)}
         self.seq = iter(range(900001, 999999))
         self.formulas, self.cond = {}, Condition(form_doc)  # fórmulas do processo (decisões e executores) e seus marcadores
+        self.sys_of = {s["name"]: self.system(s, sources or {}) for s in self.steps if "system" in s}
+        self.ws = {k: {} for k in WS_KEYS}  # exportWebservice das atividades de sistema
+
+    def system(self, s: dict, sources: dict) -> dict:
+        """Confere a integração da atividade de sistema contra o esquema da fonte (datasource.rest_source) e o
+        formulário: parâmetro existe, é de primeiro nível e combina com o campo; valor fixo nunca é segredo."""
+        sy, where = s["system"], f"atividade de sistema '{s['name']}'"
+        src = sources.get(sy["source"])
+        if not isinstance(src, dict) or not isinstance(src.get("parameters"), list):
+            raise ValueError(f"{where}: falta o esquema da fonte REST '{sy['source']}' (sources={{'{sy['source']}': "
+                             f"datasource.rest_source(sessão, '{sy['source']}')}}); a fonte precisa existir no SE")
+        nested = lambda p: bool(p.get("attributes")) or p.get("type") in ("OBJECT", "ARRAY")
+        shown = {i["column"] for i in self.cond.items}  # a tabela pode ter colunas que o formulário não mostra
+        cols = {c: a for c, a in self.cond.attrs.items() if c in shown and a.get("fgtypeattribute") in COLUMN_KIND}
+        rows = []
+        for way, given, kinds in (("envio", sy.get("send") or {}, SEND_PARAMS), ("retorno", sy.get("receive") or {}, ("RESPONSE_BODY",))):
+            pool = {p["name"]: p for p in src["parameters"] if p.get("paramType") in kinds}
+            ok = sorted(f"{n} ({p['type']})" for n, p in pool.items() if not nested(p))
+            for name, v in given.items():
+                p = pool.get(name)
+                if p is None or nested(p):
+                    raise ValueError(f"{where}: parâmetro de {way} '{name}' " + ("é objeto ou lista (aninhado: ainda não "
+                                     "suportado)" if p else f"não existe na fonte '{sy['source']}'") + f"; valem: {ok}")
+                if way == "envio" and isinstance(v, dict):
+                    if set(v) != {"value"}:
+                        raise ValueError(f"{where}: '{name}': o nome de um campo ou {{'value': <valor fixo>}}")
+                    if SECRET.search(name):
+                        raise ValueError(f"{where}: '{name}' é segredo (senha, token...): não vai fixo no processo; "
+                                         "configure na fonte (credencial do SE)")
+                    rows.append((way, p, None, _fixed(p, v["value"], f"{where}: valor fixo de '{name}'")))
+                    continue
+                try:
+                    col = self.cond.col(v) if isinstance(v, str) else None
+                except ValueError:
+                    col = None
+                if col not in cols:
+                    raise ValueError(f"{where}: '{name}' recebe um campo do formulário; {v!r} não é um; colunas: {sorted(cols)}")
+                have, want = COLUMN_KIND[cols[col]["fgtypeattribute"]], PARAM_KIND.get(p["type"], p["type"])
+                if have != want and (want if way == "envio" else have) != "texto":
+                    raise ValueError(f"{where}: '{name}' ({p['type']}) e o campo '{col}' ({have}) não combinam; " +
+                                     (f"no envio, use um campo de {want} (ou um parâmetro STRING)" if way == "envio"
+                                      else f"no retorno, use um campo de texto ou de {want}"))
+                rows.append((way, p, cols[col], None))
+        return {"source": src, "rows": rows}
+
+    def webservice(self, cdws: str, spec: dict) -> None:
+        """exportWebservice da atividade: a fonte e o método pelo oid do ambiente (sem endereço nem credencial), e uma
+        linha por parâmetro (envio: campo ou valor fixo; retorno: grava no campo)."""
+        W, src, F = self.ws, spec["source"], self.form_doc["form"]
+        ent, mo = F["oidentity"], src.get("method_oid")
+        W["webserviceConfig"][cdws] = {"cdws": cdws, "oidrestdatasource": src["oid"], "oidwsmethod": None,
+                                       "oidwsdatasource": None, "oidrestmethod": mo, "fgtype": "2"}
+        W["restDataSource"][src["oid"]] = {**dict.fromkeys(REST_SOURCE), "oid": src["oid"], "iddatasource": src["identifier"],
+                                           "nmdatasource": src.get("name"), "fgenabled": "1", "fgtemplate": "2"}
+        if mo:
+            W["restMethod"][mo] = {"nrversion": None, "oiddatasource": src["oid"], "txrequestbodyexample": None, "oid": mo,
+                                   "txresponsebodyexample": None, "fgmethodtype": {"GET": "0", "POST": "1"}.get(src.get("method"))}
+        W["entity"].setdefault(ent, copy.deepcopy(F["entityList"][ent]))
+        order = {"envio": 0, "retorno": 0}
+        for way, p, col, value in spec["rows"]:
+            cd, order[way] = self.nid(), order[way] + 1
+            send = way == "envio"
+            W["requestParamConfig" if send else "responseParamConfig"][cd] = {
+                "cdtemplate": None, "nmvalue": value, "fgfilename": None, "fgtype": "1" if send else "2", "nrorder": None,
+                "oidentityreference": None, "oidentitymain": None, "oidreferencegrid": None, "cdws": cdws,
+                "oidentitygrid": None, "fglistvalueshow": None, "oidattribute": col and col["oidattrmodel"],
+                "oidreference": None, "fgtypeto": "1" if send else "3", "nrfield01": None,
+                "fgtypefrom": ("3" if col else "2") if send else "1", "fgwffieldvalue": None, "oidrestattribute": p["oid"],
+                "oidstructform": None, "vlvalue": None, "dtvalue": None, "nmfield03": cd, "nmfield01": p["name"],
+                "nrfield03": str(order[way]), "nmfield02": "1", "nrfield02": "1", "cdattribute": None,
+                "cdwsconnectobject": cd, "dsobjectpath": p["name"], "oidentity": ent if col else None, "cdindex": None,
+                "oidattributews": None}
+            W["requestParamConfigByPath" if send else "responseParamConfigByPath"].setdefault(cdws, {})[p["name"]] = int(cd)
+            if col:
+                W["attribute"].setdefault(col["oidattrmodel"], {"oid": col["oidattrmodel"], "idname": col["idname"],
+                                                                "oidentity": ent, "nmlabel": col.get("nmlabel"),
+                                                                "fgtypeattribute": col["fgtypeattribute"]})
 
     def nid(self) -> str:
         return str(next(self.seq))
@@ -262,7 +369,7 @@ class _Build:
         self.teams, self.lanes, self.lane_of, self.exec_of, self.lane_exec = \
             teams, lanes, lane_of, exec_of, lane_exec = {}, {}, {}, {}, {}
         for s, _ in self.plan:
-            if "decision" in s or "message" in s or "subprocess" in s:
+            if "decision" in s or "message" in s or "subprocess" in s or "system" in s:
                 continue
             ex, lane_key = s.get("executor") or "iniciador", None
             who, field = process_spec.executor(ex, f"etapa '{s['name']}'")
@@ -316,6 +423,24 @@ class _Build:
                 _style(e, "link", BELOW, LABEL_W)
                 nodes[step], node_lane[step] = e, prev_lane
                 msgs.append(e)
+                continue
+            if "system" in s:  # chama a fonte REST; fica na raia da etapa anterior, com o botão de sistema
+                a = node_from(self.act_tpl)
+                cdact, cdgen, cdws = self.nid(), self.nid(), self.nid()
+                a.update(nmactivity=step, cdactivity=cdact, idstruct=step, idactivity=step, fgexecutortype=EXEC_STARTER,
+                         cdteam=None, cdformulaexecutor=None, cdrole=None, fgnotification="2", cdobjectassocgroup=None,
+                         cdassoc=None, cdmapping=None, qthours="0", txactivity=None, fgfillcolor="1",
+                         fgsystemactivity="1", activitytype="2", fgapplicationtype="2", cdwsconfig=cdws,
+                         fgsynchronizedact="1", fgdynamicexecutor=None, fgvalueattribexec=None, fgshowonlyform=None,
+                         fgexceptionaction="1", cdexceptionflow=None)  # 1: sem caminho de erro (o fluxo de erro troca)
+                _style(a, "system", CENTER, AW)
+                self.webservice(cdws, self.sys_of[step])
+                activities[cdact] = {**copy.deepcopy(self.act_rec_tpl), "cdactivity": cdact, "idactivity": step,
+                                     "nmactivity": step, "cdgenactivity": cdgen, "qthours": "0", "txactivity": None}
+                gen[cdgen] = {**copy.deepcopy(self.T["gnActivityList"][self.act_rec_tpl["cdgenactivity"]]),
+                              "cdgenactivity": cdgen, "qtminutesplan": None, "dsactivity": None}
+                nodes[step], node_lane[step] = a, prev_lane
+                acts.append(a)  # tem lista do executor e um botão, como uma etapa
                 continue
             if "subprocess" in s:  # inicia o processo filho; fica na raia da etapa anterior, sem botões nem executor
                 C = procx.main_process(self.kids[s["subprocess"]])
@@ -456,7 +581,7 @@ class _Build:
     def link(self, a, b, pts, **extra):
         f = {**copy.deepcopy(self.flow_tpl), "cdflow": self.nid(), "cdstructfrom": a["cdstruct"], "cdstructto": b["cdstruct"],
              "cdflowtemp": None, "cdgatewaystruct": None, "cdgatewayflowout": None, "cdformula": None,
-             "fgdefaultflow": None, "idflow": None, "nmflow": None, "fghidden": "2", "fglabelhide": "1",
+             "fgdefaultflow": None, "idflow": None, "nmflow": None, "fghidden": "2", "fglabelhide": "1", "fgboundaryevent": None,
              "nmpositionlabel": None, "nmstylexpdl": "2",  # 2: linha pelos pontos gravados, como na maioria dos reais
              "nmpositionxpdl": ";".join(f"{px:.0f},{py:.0f}" for px, py in pts), **extra}
         self.flows[f["cdflow"]] = f
@@ -497,7 +622,10 @@ class _Build:
         return self.receivers[dst]
 
     def extra_of(self, src, i, o):
-        """Campos do fluxo de saída de uma decisão: fórmula do ramo, caminho padrão e ordem dos ramos."""
+        """Campos do fluxo de saída de uma decisão (fórmula do ramo, caminho padrão e ordem dos ramos) ou do caminho de
+        erro da atividade de sistema (evento de borda)."""
+        if o.get("error"):
+            return {"fgboundaryevent": "1", "fgflowtype": "3"}
         if "decision" not in self.steps[self.index[src]]:
             return {}
         ex = {"nrorder": str(i + 1), "fgexecutegateway": "0"}
@@ -509,6 +637,8 @@ class _Build:
         """Rótulo do fluxo: ramo da decisão sempre; ação só quando a etapa tem mais de um botão."""
         if "decision" in self.steps[self.index[src]]:
             return o.get("name") or ("Padrão" if "when" not in o else o["to"])
+        if "system" in self.steps[self.index[src]]:
+            return "Erro" if o.get("error") else None
         return o["name"] if len(self.plan[self.index[src]][1]) > 1 else None
 
     def route(self):
@@ -535,8 +665,8 @@ class _Build:
         for src, i, dst, o in via_links:
             r = self.receiver(dst)
             st = self.steps[index[src]]  # sem botão (decisão ou mensagem), o link diz para onde; o ramo vai no fluxo
-            label = o["name"] if not any(k in st for k in ("decision", "message", "subprocess")) else \
-                "Cancelar" if dst == CANCELED else f"Para {dst}"
+            label = o["name"] if not any(k in st for k in ("decision", "message", "subprocess", "system")) else \
+                "Erro" if o.get("error") else "Cancelar" if dst == CANCELED else f"Para {dst}"
             sx, sy, conn, pos = link_spot(nodes[src], label, False, self.rects, self.segs)
             snd = self.link_node(LINK_SEND, label, node_lane[src], sx, sy, pos, dst == CANCELED or dst in self.to_cancel)
             rx, ry, _, _ = _box(r)
@@ -548,6 +678,9 @@ class _Build:
         for k, lane in self.lanes.items():
             lane.update(nmpositionxpdl=f"{self.lane_x[k]},{self.ly}", nmsize=f"{int(self.lane_w[k])},{int(total_h)}",
                         idsizetitle=f"{int(self.lane_w[k])},45")  # título da raia na largura dela
+        for (src, i), f in self.out_flow.items():  # o fluxo que sai da atividade de sistema pelo erro
+            if f.get("fgboundaryevent") == "1":
+                nodes[src].update(fgexceptionaction="3", cdexceptionflow=f["cdflow"])
         order = self.order = [self.start, *[nodes[s["name"]] for s, _ in self.plan]]
         for i, n in enumerate(order):  # o motor exige início = 0 e primeira atividade = 1
             n.update(nrorder=str(i), nrstruct=str(i + 1))
@@ -561,6 +694,11 @@ class _Build:
         for s, outs in self.plan:
             a = self.nodes[s["name"]]
             if "decision" in s or "message" in s or "subprocess" in s:
+                continue
+            if "system" in s:  # um botão só, sem formulário (o erro sai pelo fluxo de exceção)
+                actions.append({**copy.deepcopy(self.action_tpl), "cdstruct": a["cdstruct"], "nrorder": "1",
+                                "cdtargetflow": self.out_flow[(s["name"], 0)]["cdflow"], "cdaction": "1",
+                                "nmaction": process_spec.SYSTEM_ACTION, "fgroutetype": "2", "fgrequiredcause": "3"})
                 continue
             for n, act in enumerate(outs, 1):
                 f = self.out_flow[(s["name"], n - 1)]
@@ -672,6 +810,8 @@ class _Build:
             **({} if self.emails() else {"mailServerList": {}}),
         )
         _drop_inherited(P)
+        if self.ws["webserviceConfig"]:  # só a integração gerada (o do modelo pode ter segredos de outra fonte)
+            P["exportWebservice"] = {**{k: [] for k in P.get("exportWebservice") or ()}, **self.ws}
         if self.deadlines[1]:  # depois da limpeza: as listas do modelo citam etapas do modelo
             lists, rows, notify = self.deadlines
             P.update(deadlineList=lists, structDeadlineList=rows, deadlineNotifyList=notify or [])
