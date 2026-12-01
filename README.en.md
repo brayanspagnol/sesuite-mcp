@@ -300,6 +300,7 @@ Done:
 - [x] Deadline escalation (executor change and notice after N hours)
 - [x] Subprocess (step that starts another process, waiting or not for it to finish)
 - [x] System activity (REST integration, e.g. N8N) and REST data source registration
+- [x] "Initiator's manager" executor validated at runtime
 - [x] Lists linked to an existing SE table, in both generated and modified forms
 - [x] Notifications: email message steps, executor notice, due and overdue alerts, process
   emails
@@ -310,7 +311,6 @@ Done:
 Next:
 
 - [ ] Grids (child table) in generated forms
-- [ ] "Initiator's manager" executor validated at runtime
 - [ ] Responsive forms
 
 ## Releases

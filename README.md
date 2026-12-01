@@ -299,6 +299,7 @@ Feito:
 - [x] Escalonamento por prazo (troca de executor e aviso depois de N horas)
 - [x] Subprocesso (etapa que inicia outro processo, esperando ou não o fim dele)
 - [x] Atividade de sistema (integração REST, ex.: N8N) e cadastro de fontes de dados REST
+- [x] Executor "gestor do iniciador" validado em execução
 - [x] Listas ligadas a uma tabela que já existe no SE, no formulário gerado e no alterado
 - [x] Notificações: etapas de mensagem por e-mail, aviso ao executor, alertas de vencimento e atraso, e-mails do
   processo
@@ -309,7 +310,6 @@ Feito:
 Próximos:
 
 - [ ] Grades (tabela filha) em formulários gerados
-- [ ] Executor "gestor do iniciador" validado em execução
 - [ ] Formulários responsivos
 
 ## Versões

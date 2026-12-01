@@ -306,6 +306,7 @@ Hecho:
 - [x] Escalamiento por plazo (cambio de ejecutor y aviso después de N horas)
 - [x] Subproceso (etapa que inicia otro proceso, esperando o no a que termine)
 - [x] Actividad de sistema (integración REST, ej.: N8N) y registro de fuentes de datos REST
+- [x] Ejecutor "gestor do iniciador" (gestor del iniciador) validado en ejecución
 - [x] Listas vinculadas a una tabla que ya existe en SE, en el formulario generado y en el modificado
 - [x] Notificaciones: etapas de mensaje por correo electrónico, aviso al ejecutor, alertas de vencimiento y retraso,
   correos del proceso
@@ -316,7 +317,6 @@ Hecho:
 Próximos:
 
 - [ ] Cuadrículas (tabla hija) en formularios generados
-- [ ] Ejecutor "gestor do iniciador" (gestor del iniciador) validado en ejecución
 - [ ] Formularios responsivos
 
 ## Versiones
