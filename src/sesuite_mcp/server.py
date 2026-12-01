@@ -279,7 +279,9 @@ def se_build_form(template_seform: str, idform: str, name: str, table: str, sect
     sections: [{"title": "Solicitante", "id": "secSolicitante", "fields": [...]}]. Campos:
       {"id": "nome", "label": "Nome", "type": "text", "required": true, "size": "l"}
       type: text, number, textarea ("height"), date, hour, checkbox, radio ("options"), button,
-            note (texto de instrução em "text"), group (subgrupo com "title", "id" e "fields").
+            note (texto de instrução em "text"), group (subgrupo com "title", "id" e "fields"),
+            list (lista com os registros de uma tabela que JÁ existe no SE: "table": "<identificador exato da
+            tabela>", "show": "<coluna mostrada>"; sem "default"; opções fixas continuam em radio).
       size: xs (2 col), s (3), m (4), l (6), xl (8), full (12) ou 1-12; padrão por tipo (texto 4, data 2,
             caixa de seleção 3, botão 2, texto longo/opções/nota/grupo 12). O rótulo nunca fica cortado.
       "newline": true começa nova linha; "hidden": true leva o campo para a área auxiliar oculta.
@@ -294,7 +296,7 @@ def se_build_form(template_seform: str, idform: str, name: str, table: str, sect
     Blocos exclusivos (ex.: um por categoria): deixe lado a lado e habilite/desabilite por regra; não
     sobreponha, porque o SE decide quem pertence a cada seção pela posição.
     A área auxiliar sempre tem o botão "cssTema", usado pela regra {"theme": true} (veja se_form_rules).
-    Confira o resultado com se_preview_form antes de importar. Lista ligada a outra tabela não é gerada.
+    Confira o resultado com se_preview_form antes de importar. Grade (tabela filha) ainda não é gerada.
     """
     doc = form_builder.build_form(seform.loads(_read(template_seform)), idform, name, table, sections, header_fields,
                                   width, theme)
@@ -347,6 +349,9 @@ async def se_import_form(path: str, save_imported_to: str, into_form: str | None
     para mudar campos mantendo layout e regras use se_patch_form sobre o export da revisão (verificado: regras e
     colunas antigas ficam); se gerar de novo com se_build_form, regrave as regras com se_form_rules. Colunas que já
     existem não mudam (rótulo da coluna e dica ficam como estão).
+    Campo de lista: liga tabela, coluna e relacionamento pelo identificador antes de mexer na revisão (tabela ou
+    coluna inexistente dá erro sem gravar nada). O import do SE não cria o relacionamento: se faltar, o MCP cria
+    "rel<id do campo>" na tabela do formulário (mudança de esquema que fica no SE, mesmo que o campo saia depois).
     """
     s = session()
     into = None
@@ -370,7 +375,7 @@ def se_patch_form(form_seform: str, changes: list[dict], save_to: str) -> dict[s
     changes, em ordem (campo = identificador da coluna, do item ou rótulo):
       {"add": {"after": "area" | "section": "secCard", "field": {spec de campo do se_build_form, sem group}}}
         linha nova logo abaixo da linha do campo (ou no fim da seção); desce o que está abaixo e as seções seguintes.
-        Identificador novo, até 16 caracteres.
+        Identificador novo, até 16 caracteres. Aceita campo de lista (type "list", "table", "show").
       {"rename": {"area": "Área solicitante"}}   rótulo na tela (seção: legenda; grupo de opções: legenda)
       {"set": {"estimativa": {"required": true, "readonly": false, "help": "dica"}}}
       {"remove": "motivobloqueio"}   coluna e dados ficam na tabela; regras do próprio item saem junto

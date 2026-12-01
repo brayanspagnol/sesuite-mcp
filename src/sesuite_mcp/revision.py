@@ -14,7 +14,7 @@ from . import api
 from .api import SEError
 from .formats import procx
 from .browser import Session
-from .workflow import legacy_prefix, process_info, process_page
+from .workflow import _alerts, legacy_prefix, process_info, process_page
 
 _FORM_LIST = ("generic/gn_defaultframe/2.0/defaultframe_list.php?1=1&executionortrack=false&classname=form_frame"
               "&cdprod=49&cdmenu=103267&oid=menu,103267,49,-1,-1")
@@ -54,6 +54,60 @@ async def find_form(s: Session, idform: str) -> dict:
     if editing:
         form.update(oidrevisionform=info["objectCode"], cdrevision=int(info["cdrevision"]))
     return {**form, "editing": editing, "_rev": info}
+
+
+_TABLE_LIST = ("generic/gn_defaultframe/2.0/defaultframe_list.php?1=1&executionortrack=false&classname=entity_frame"
+               "&cdprod=49&cdmenu=201417&oid=menu,201417,49,-1,-1")
+
+
+async def _rows(s: Session, path: str, form: dict | None = None) -> list[tuple[str, list[str]]]:
+    """Linhas (value, células) de uma lista legada do SE, sem a linha de "nenhum registro"."""
+    r = await s.request("POST" if form else "GET", f"{await legacy_prefix(s)}{path}", form=form)
+    if r["status"] != 200:
+        raise SEError(f"{path.split('?')[0]}: HTTP {r['status']}")
+    return [(v, [_text(c) for c in _CELL.findall(row)]) for v, row in _ROW.findall(r["body"]) if v != "-1"]
+
+
+async def table_info(s: Session, oidentity: str) -> dict:
+    """Colunas {identificador: oidattrmodel} e relacionamentos em que a tabela tem a chave estrangeira (as listas
+    dela): [{"oid", "idname", "origin", "destination"}] (origem e destino pelo identificador da tabela)."""
+    q = f"view=2&oidentity={oidentity}&fgstatus=2"
+    cols = await _rows(s, f"form/entity/entity_attribute_list.php?{q}")
+    rels = await _rows(s, f"form/entity/entity_relationship_list.php?{q}")
+    return {"columns": {c[4]: v.split(";")[0] for v, c in cols if len(c) > 4},
+            "relationships": [{"oid": v.split(";")[0], "idname": c[3], "origin": c[6], "destination": c[7]}
+                              for v, c in rels if len(c) > 7]}
+
+
+async def find_table(s: Session, ident: str) -> dict:
+    """Tabela de formulário pelo identificador exato (o filtro da tela FO014 é "contém"): oidentity e table_info."""
+    rows = await _rows(s, _TABLE_LIST, {"cdview": "-1", "elms_filters": "", "elms_allfilters": "{}", "bc_quick_filter": ident})
+    hit = next((v.split(";")[0] for v, c in rows if len(c) > 3 and c[3].casefold() == ident.casefold()), None)
+    if not hit:
+        raise SEError(f"a tabela '{ident}' não existe no SE (ou o usuário não a vê): confira o identificador exato")
+    return {"oidentity": hit, **await table_info(s, hit)}
+
+
+async def create_list_relationship(s: Session, oidentity: str, ident: str, name: str, list_oid: str, list_ident: str) -> str:
+    """Cria na tabela do formulário o relacionamento com a tabela-lista (Tabela > Relacionamento > Incluir; a chave
+    estrangeira fica na tabela do formulário) e devolve o oid. O import de formulário não cria relacionamento."""
+    pre = await legacy_prefix(s)
+    chk = await s.request("POST", f"{pre}form/request/dynamicTableValidator.php", form={"oidEntity": oidentity})
+    try:
+        allowed = json.loads(chk["body"]).get("results") == [True]
+    except (ValueError, AttributeError):
+        allowed = False
+    if not allowed:
+        raise SEError(f"o SE não deixa criar relacionamento na tabela do formulário (limite de colunas?): {chk['body'][:200]}")
+    r = await s.request("POST", f"{pre}form/entity/entity_relationship_action.php?&caption=Configura%C3%A7%C3%A3o"
+                                f"&oidentity={oidentity}&fgstatus=2&action=1&fgmodeler=null&type=2",
+                        form={"idrelationship": ident, "nmdescription": name, "configfrom": list_oid, "destination": list_ident,
+                              "hidden_field_to_reset_name_destination": list_ident, "elms_filters": "", "elms_allfilters": "{}"})
+    rel = next((x for x in (await table_info(s, oidentity))["relationships"] if x["idname"] == ident), None)
+    if not rel:
+        why = html.unescape(" ".join(_alerts(r["body"]))) or f"HTTP {r['status']}"
+        raise SEError(f"o SE não criou o relacionamento '{ident}' com a tabela '{list_ident}': {why}")
+    return rel["oid"]
 
 
 _JS = re.compile(r"""\s*('(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|[{}\[\],:]|[^\s{}\[\],:'"]+)""", re.S)

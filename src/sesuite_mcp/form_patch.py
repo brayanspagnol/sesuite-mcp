@@ -179,12 +179,15 @@ def _clone(doc: dict, spec: dict) -> tuple[layout.Node, list[dict], dict | None]
     end = next(i for i, it in enumerate(order) if it.get("idstruct") == "secAuxiliar")
     new = order[start + 1:end]
     rev = next(iter(F["formData"].values()))["oid"]
-    for it in new:
-        it.update(oidrevisionform=rev, fghidden="1" if spec.get("hidden") else "2", oidreference=None,
-                  oiddatasetmodel=None, oidattmodeltoview=None, oidsubform=None)
     kind = spec.get("type", "text")
+    for it in new:
+        it.update(oidrevisionform=rev, fghidden="1" if spec.get("hidden") else "2", oiddatasetmodel=None, oidsubform=None,
+                  **({} if kind == "list" else {"oidreference": None, "oidattmodeltoview": None}))
     if kind == "radio":
         new[0]["idstruct"] = None  # a legenda herdaria o identificador do título que serviu de modelo
+    if kind == "list":
+        _merge_list(F, G, new[0])
+        return layout.Node(kind, new, size=spec.get("size"), label=spec.get("label") or ""), new, None
     attr = next(iter(G["AttListData"].values()), None)
     if attr:
         attr["oidentity"] = F["oidentity"]
@@ -193,8 +196,27 @@ def _clone(doc: dict, spec: dict) -> tuple[layout.Node, list[dict], dict | None]
     return node, new, attr
 
 
+def _merge_list(F: dict, G: dict, item: dict):
+    """Lista nova: traz do formulário gerado o relacionamento, a tabela-lista e a coluna exibida (reaproveita a
+    tabela e a coluna se o formulário já tem outra lista delas). O import liga tudo aos OIDs reais."""
+    ref = G["referenceList"][item["oidreference"]]
+    refs = F.get("referenceList") or {}  # export sem lista traz []
+    if any(r["idname"] == ref["idname"] for r in refs.values()):
+        raise ValueError(f"o formulário já tem o relacionamento '{ref['idname']}': use outro identificador no campo")
+    table = G["entityList"][ref["oidentityfrom"]]
+    ent = next((k for k, e in F["entityList"].items() if k != F["oidentity"] and e["idname"] == table["idname"]), table["oid"])
+    F["entityList"].setdefault(ent, table)
+    col = G["AttListData"][item["oidattmodeltoview"]]
+    item["oidattmodeltoview"] = next((k for k, a in F["AttListData"].items() if a["oidentity"] == ent
+                                      and a["idname"] == col["idname"]), col["oidattrmodel"])
+    F["AttListData"].setdefault(item["oidattmodeltoview"], {**col, "oidentity": ent})
+    F["referenceList"] = {**refs, ref["oid"]: {**ref, "oidentityfrom": ent, "oidentityto": F["oidentity"]}}
+    for k, cfg in (("referenceConfigFromList", ref["oidconfigfrom"]), ("referenceConfigToList", ref["oidconfigto"])):
+        F[k] = {**(F.get(k) or {}), cfg: G[k][cfg]}
+
+
 def _tabbable(it: dict) -> bool:
-    return bool(it.get("oidattributemodel")) or it["fgtype"] == seform.BUTTON
+    return bool(it.get("oidattributemodel") or it.get("oidreference")) or it["fgtype"] == seform.BUTTON
 
 
 def _tab(it: dict) -> int:

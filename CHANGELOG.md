@@ -4,6 +4,16 @@ Todas as mudanças relevantes do sesuite-mcp. O formato segue o [Keep a Changelo
 e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/). Antes da 1.0, uma versão menor
 (0.x.0) pode mudar parâmetros de ferramentas.
 
+## [0.7.0] - 2026-12-01
+
+### Adicionado
+
+- Campo de lista no formulário (`type: "list"`, `table`, `show`), ligado a uma tabela que já existe no SE, no
+  `se_build_form` e no `add` do `se_patch_form`. O import do SE não cria o relacionamento da lista: o MCP o cria
+  (`rel<id do campo>`) na tabela do formulário antes de importar e reaproveita o que já existe. Tabela ou coluna
+  inexistente dá erro antes de mexer na revisão.
+- `se_execute_step` escolhe a opção de uma lista pelo texto e, se a opção não existe, diz quais existem.
+
 ## [0.6.0] - 2026-11-30
 
 ### Adicionado
@@ -187,6 +197,7 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 - Liberação de revisão, início de workflow, tarefas e execução de etapas.
 - Documentação em Markdown de processos e formulários; guia do agente (skill, prompt e recursos MCP).
 
+[0.7.0]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.4.0...v0.5.0

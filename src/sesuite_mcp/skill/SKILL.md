@@ -68,7 +68,9 @@ um histórico sempre visível pode vir logo depois da primeira seção). Identif
 5. **Campos de apoio** das regras (códigos, auxiliares) com `"hidden": true`.
 
 Tipos: `text`, `number`, `textarea`, `date`, `hour`, `checkbox`, `radio` (opções fixas), `button`, `note`,
-`group`. Lista ligada a outra tabela **não** é gerada: use `radio`.
+`group`, `list` (registros de uma tabela que já existe no SE: `"table"`, `"show"`; o import cria o relacionamento
+`rel<id>` se faltar). Opções fixas: `radio`. Grade (tabela filha) ainda não é gerada. Em regras, o valor da lista
+é o texto da coluna mostrada; em `se_execute_step`, passe o texto da opção.
 Opcionais: `readonly` (todo campo preenchido por regra: número, datas automáticas, responsável, histórico),
 `help` (dica), `default` (ex.: prioridade "Média"), `decimals` (horas, valores), `options_columns`,
 `font` (nota usada como título de bloco). Uma nota com `size` completa o fim de uma linha curta.

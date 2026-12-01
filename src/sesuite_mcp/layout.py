@@ -15,16 +15,16 @@ FIELD_H, LINE_H, CAPTION_H, CHAR_W = 40, 24, 18, 7.0
 DATE_ICONS, HOUR_W = 40, 70  # o SE desenha calendário e limpar fora da caixa da data; hora tem largura própria
 TITLE_FONT, TEXT_FONT, OPT_GAP = 20, 12, 16
 # largura padrão em colunas por tipo de nó
-SPAN = {"text": 4, "number": 2, "date": 2, "hour": 2, "checkbox": 3, "button": 2, "radio": 12, "textarea": 12,
+SPAN = {"text": 4, "list": 4, "number": 2, "date": 2, "hour": 2, "checkbox": 3, "button": 2, "radio": 12, "textarea": 12,
         "note": 12, "group": 12}
 SIZES = {"xs": 2, "s": 3, "m": 4, "l": 6, "xl": 8, "full": 12}
-MIN_BOX = {"text": 60, "number": 60, "date": 85 + DATE_ICONS, "hour": HOUR_W}  # caixa mínima em px (dd/mm/aaaa)
-GROW = ("text", "textarea", "radio", "note", "group")  # recebem as colunas que sobram na linha; número e data não
+MIN_BOX = {"text": 60, "list": 80, "number": 60, "date": 85 + DATE_ICONS, "hour": HOUR_W}  # caixa mínima em px (dd/mm/aaaa)
+GROW = ("text", "list", "textarea", "radio", "note", "group")  # recebem as colunas que sobram na linha; número e data não
 
 
 @dataclass
 class Node:
-    kind: str                      # text, number, date, hour, checkbox, button, radio, textarea, note, group
+    kind: str                      # text, list, number, date, hour, checkbox, button, radio, textarea, note, group
     items: list = field(default_factory=list)   # itens do designer (radio: legenda + opções; group: o painel)
     children: list = field(default_factory=list)
     size: object = None
@@ -73,7 +73,7 @@ def guess_span(kind: str, label: str) -> int:
 def _min_span(node: Node, col_w: float) -> int:
     """Menor largura em colunas com o rótulo inteiro (o SE corta com reticências) e a caixa utilizável."""
     need = MIN_BOX.get(node.kind, 0)
-    if node.kind in ("text", "number", "date", "hour", "checkbox", "button") and node.label:
+    if node.kind in ("text", "list", "number", "date", "hour", "checkbox", "button") and node.label:
         need = max(need, _text_w(node.label) + (24 if node.kind in ("checkbox", "button") else 4))
     return min(COLS, max(1, math.ceil((need + GAP) / (col_w + GAP))))
 
@@ -93,7 +93,7 @@ def _input_w(kind: str, w: float) -> float:
 def _place(node: Node, x: float, y: float, w: float) -> float:
     """Posiciona o nó na caixa (x, y, w) e devolve a altura usada."""
     k = node.kind
-    if k in ("text", "number", "date", "hour"):
+    if k in ("text", "list", "number", "date", "hour"):
         _put(node.items[0], x, y, _input_w(k, w), FIELD_H)
         return FIELD_H
     if k == "textarea":
@@ -233,7 +233,7 @@ def layout(header: dict, sections: list[Node], aux: Node | None, width: float = 
         walk(n, 1)
     tab = 1
     for it in ordered:  # tabulação em ordem de leitura dentro de cada bloco
-        if it.get("oidattributemodel") or it.get("fgtype") in ("23",):
+        if it.get("oidattributemodel") or it.get("oidreference") or it.get("fgtype") in ("23",):
             it["nrtaborder"] = str(tab)
             tab += 1
     return ordered

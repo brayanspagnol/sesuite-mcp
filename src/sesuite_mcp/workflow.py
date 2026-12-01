@@ -190,7 +190,7 @@ _TASK_READY = """code => { try {
 } catch (e) { return false } }"""
 
 # lê os campos pelos rótulos e preenche disparando os eventos que as regras de "alterar" escutam
-_TASK_FILL = """values => {
+_TASK_FILL = """async values => {
     const wins = (window.listFormsIframe || []).filter(f => f.fgenabled != 1)
         .map(f => document.getElementById('frame_' + f.idframe)).filter(w => w && w.contentWindow).map(w => w.contentWindow);
     for (const w of wins) {  // aviso de regra (op.getAlert) e janela aberta por regra iriam para window.top, o workspace
@@ -198,9 +198,11 @@ _TASK_FILL = """values => {
         w.open = url => w.alert('a regra tentou abrir outra janela: ' + url);
     }
     const fields = wins.flatMap(w => [...w.document.querySelectorAll('input[label], textarea[label], select[label]')]);
-    const name = e => e.getAttribute('label').trim(), loaded = {}, unknown = [], readonly = [];
+    const name = e => e.getAttribute('label').trim(), loaded = {}, unknown = [], readonly = [], badopt = [];
+    const opts = e => [...e.options].filter(o => o.value).map(o => o.text.trim());
     for (const e of fields) {
-        if (e.type !== 'radio') loaded[name(e)] = e.type === 'checkbox' ? e.checked : e.value;
+        if (e.tagName === 'SELECT') loaded[name(e)] = e.selectedOptions[0]?.value ? e.selectedOptions[0].text.trim() : '';
+        else if (e.type !== 'radio') loaded[name(e)] = e.type === 'checkbox' ? e.checked : e.value;
         else if (e.checked) loaded[name(e)] = true;
     }
     for (const [label, text, on] of values) {
@@ -208,12 +210,23 @@ _TASK_FILL = """values => {
         if (!e) unknown.push(label);
         else if (e.disabled || e.readOnly) readonly.push(label);
         else if (e.type === 'checkbox' || e.type === 'radio') { if (e.checked !== on) e.click(); }
+        else if (e.tagName === 'SELECT') {  // lista: as opções (registros da tabela) chegam por AJAX
+            const want = String(text).trim();
+            for (let i = 0; i < 25 && !opts(e).includes(want); i++) {
+                if (i === 0) for (const t of ['focus', 'mousedown', 'click']) e.dispatchEvent(new Event(t, {bubbles: true}));
+                await new Promise(r => setTimeout(r, 200));
+            }
+            const o = [...e.options].find(x => x.value && x.text.trim() === want);
+            if (!o) { badopt.push([label, opts(e)]); continue; }
+            e.value = o.value;
+            for (const t of ['input', 'change', 'blur']) e.dispatchEvent(new Event(t, {bubbles: t !== 'blur'}));
+        }
         else {
             e.value = text;
             for (const t of ['input', 'change', 'blur']) e.dispatchEvent(new Event(t, {bubbles: t !== 'blur'}));
         }
     }
-    return {loaded, unknown, readonly};
+    return {loaded, unknown, readonly, badopt};
 }"""
 
 # aciona o botão da ação como a faixa faz; o que a tela faria em window.top (no iframe, o workspace) fica aqui
@@ -253,6 +266,8 @@ async def _execute_ui(s: Session, pre: str, record_key: str, task: str, act: dic
             form = await ribbon.evaluate(_TASK_FILL, vals)
             if form["readonly"]:
                 raise SEError(f"campos só leitura nesta etapa: {form['readonly']}")
+            if form["badopt"]:
+                raise SEError("; ".join(f"'{lab}' não tem a opção pedida; opções: {ops}" for lab, ops in form["badopt"]))
             res = await ribbon.evaluate(_TASK_RUN, [act["code"], 90000])
     finally:  # a tela monta o apontamento de horas no window.top, que aqui é o workspace
         try:
