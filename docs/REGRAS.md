@@ -135,6 +135,57 @@ A regra `salvar` roda antes de gravar, mas o SE ignora o resultado dela no workf
 campos ou avisar, não para impedir. Para impedir que a etapa avance sem um dado, torne o campo obrigatório
 (`require`), por exemplo numa regra `alterar` ou `carregar` condicionada.
 
+### Área auxiliar e botões auxiliares
+
+A área auxiliar (`secAuxiliar`, à direita da área visível) guarda o que só as regras usam: campos de apoio e botões
+que executam uma regra (`"hidden": true` no `se_build_form`). Na execução ela fica oculta. O botão auxiliar tem a
+sua regra `clique`, e as outras regras o chamam com `run` (`EXECUTESCRIPT`), como sub-rotina:
+
+```json
+[
+  {"on": "clique", "field": "btnrecalcular", "then": {"fill": {"auxetapa": {"from": "etapa_nome"}}}},
+  {"on": "carregar", "then": {"run": ["btnrecalcular"]}}
+]
+```
+
+Para a equipe que mantém o formulário (TI) enxergar a área e clicar nos botões, gere o formulário com
+`auxiliary={"visible_to": {"area": "TI.01"}}` (ou uma lista de áreas). O `se_build_form` cria o campo
+auxiliar `auxvisivel` e a consulta do formulário de mesmo nome. O `carregar` gravado por `se_form_rules` termina
+com a regra que exibe a área só para quem é de uma dessas áreas. Você não escreve essa regra:
+
+```text
+p1 = USUARIOLOGADO('Login')
+x = ACAO('';'';'';'';'';'';'';'';'auxvisivel';p1)
+x = QUERYEXECUTE('auxvisivel';'auxvisivel=visivel')
+auxvis = VALORCAMPO('tabela';'auxvisivel')
+...
+SE(auxvis = 'S')
+     x = ACAOGRUPO('secAuxiliar';'Exibir';'')
+     x = ACAOITEMGRAFICO('secAuxiliar';'Exibir';'')
+     x = ACAOITEMGRAFICO('cssTema';'Ocultar';'')
+SENAO
+     x = 0
+FIM
+```
+
+- O SE não tem função que devolva a área do usuário logado (`AREAINICIADOR` e `AREASOLICITANTE` são de
+  outras pessoas). Por isso a regra usa uma consulta SQL do formulário, como os formulários reais. O login vai
+  para o campo, a consulta troca o login por `S` ou `N` no mesmo campo, e a regra compara.
+- A consulta procura em todas as áreas do usuário, não só na principal. Ela não considera subáreas: liste
+  cada área que deve enxergar.
+- A área é o **identificador** dela no SE (o "ID" de "ID - Nome" na tela de áreas e na segurança do processo),
+  não o nome.
+- Se a lista de regras não tem `carregar`, a regra da área só é criada quando o formulário ainda não tem um
+  `carregar`. Um `carregar` que já existe não é apagado.
+- Ocultar não é proteger: o valor continua no formulário e na tabela. Não use a área auxiliar para dado
+  sigiloso.
+- Não duplique informação. Um campo auxiliar com o mesmo rótulo de um campo visível é recusado no
+  `se_build_form` e no `add` do `se_patch_form`: nas regras, use o campo visível. Se nenhuma regra usa um campo
+  ou botão auxiliar, o `se_form_rules` avisa.
+- Em formulário existente, o `se_patch_form` inclui campos e botões auxiliares
+  (`{"add": {"section": "secAuxiliar", "field": {..., "hidden": true}}}`), mas ainda não cria a consulta da
+  área.
+
 Campos são encontrados pelo identificador da coluna, pelo identificador do item ou pelo rótulo; quando uma
 seção e um campo têm o mesmo rótulo, vale o campo (use o `id` da seção). Seções e botões precisam de
 identificador: `se_build_form` cria `"sec" + título` (ou o `id` informado).
@@ -202,7 +253,7 @@ Regras que o compilador cobra:
 | `ANTES(a;b)`, `DEPOIS(a;b)`, `DATAIGUAL(a;b)` | compara datas; devolve `VERDADEIRO`/`FALSO` |
 | `DIASENTRE(a;b)` | dias entre duas datas |
 | `TEXTOPARANUMERO(t)` | texto do campo em número, para comparar com `<` e `>` |
-| `QUERYEXECUTE('consulta';'campo=coluna, ...')` | roda uma consulta do formulário e preenche campos |
+| `QUERYEXECUTE('consulta';'campo=coluna, ...')` | roda uma consulta do formulário e preenche campos (o lado esquerdo é o identificador do item) |
 
 Operações de `ACAOGRUPO` / `ACAOITEMGRAFICO`, sempre pelo nome: `Habilitar`, `Desabilitar`, `Requerido`,
 `Não requerido`, `Exibir`, `Ocultar`, `Limpar` (o SE grava como códigos 1 a 7; escrever os números não
@@ -232,6 +283,10 @@ Num formulário grande de chamado operacional (cerca de 230 regras) aparecem:
   separa linhas num texto longo.
 - **Botões ocultos como sub-rotinas**: lógica repetida fica na regra de clique de um botão oculto e é chamada
   com `EXECUTESCRIPT` a partir de outras regras.
+- **Área auxiliar só para a TI**: o `carregar` oculta a seção auxiliar e chama um botão "Liberar edição". O
+  clique do botão põe o usuário logado num campo, busca a área dele por uma consulta (`QUERYEXECUTE`, ou uma fonte
+  de dados ligada ao botão), compara com os códigos das áreas e exibe e habilita a seção. É o que
+  `auxiliary.visible_to` gera, mais simples: tudo no `carregar`, um campo só.
 - **Aviso ao salvar**: a regra `salvar` confere combinações de campos e avisa o usuário.
 
 ## Decisões automáticas no processo

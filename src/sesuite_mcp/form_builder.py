@@ -23,6 +23,18 @@ KINDS = {"text": (seform.TEXT, "1"), "number": (seform.TEXT, "3"), "textarea": (
 DERIVED = {seform.CHECKBOX: (seform.TEXT, "1"), "15": (seform.TEXT, "1")}  # tipo ausente no modelo -> de onde clonar
 IDENT = re.compile(r"^[a-z][a-z0-9_]{0,15}$")  # coluna com mais de 16 caracteres o import descarta sem erro
 SECTION_ID = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,39}$")
+AREA_ID = re.compile(r"^[\w.\-/ ]{1,50}$")  # identificador da área no SE (ex.: TI.01); vai dentro do SQL
+AUX_FIELD = "auxvisivel"  # campo e consulta da área auxiliar restrita; a regra de carregar sai do rules.build_rules
+
+
+def area_query(areas: list[str]) -> str:
+    """SQL da consulta do formulário: 'S' se o login (:ParamLogin) está em alguma das áreas, senão 'N'. Vale qualquer
+    área do usuário, não só a principal; uma linha sempre (COUNT), para o campo nunca ficar com valor antigo."""
+    ids = ", ".join(f"'{a}'" for a in areas)
+    return ("SELECT CASE WHEN COUNT(*) > 0 THEN 'S' ELSE 'N' END AS visivel FROM ADUSER U "
+            "INNER JOIN ADUSERDEPTPOS P ON P.CDUSER = U.CDUSER "
+            "INNER JOIN ADDEPARTMENT D ON D.CDDEPARTMENT = P.CDDEPARTMENT "
+            f"WHERE U.IDLOGIN = :ParamLogin AND D.IDDEPARTMENT IN ({ids})")
 
 
 def _slug(text: str) -> str:
@@ -42,7 +54,8 @@ def _fk() -> str:
 
 
 def build_form(template: dict, idform: str, name: str, table: str, sections: list[dict],
-               header_fields: list[dict] | None = None, width: int = 900, theme: dict | None = None) -> dict:
+               header_fields: list[dict] | None = None, width: int = 900, theme: dict | None = None,
+               auxiliary: dict | None = None) -> dict:
     """Formulário com cabeçalho (logo, título e quadro de dados), seções e layout em grade de 12 colunas.
 
     sections: [{"title": "Solicitação", "id": "secSolicitacao", "fields": [...]}]. Campos:
@@ -54,7 +67,8 @@ def build_form(template: dict, idform: str, name: str, table: str, sections: lis
       note (texto de instrução: "text"; "font" 10-36 para título de bloco), group (subgrupo com "title" e
       "fields", lado a lado conforme "size").
       size: xs, s, m, l, xl, full ou 1-12 colunas (padrão por tipo); "newline": true começa nova linha;
-      "hidden": true leva o campo para a área auxiliar oculta (campos de apoio das regras).
+      "hidden": true leva o campo para a área auxiliar oculta (campos de apoio das regras e botões que só executam
+      regra); o rótulo não pode repetir o de um campo visível (auxiliar é só o que não está na tela).
       "readonly": true (caixa bloqueada, preenchida por regra); "help": dica do campo (ícone ao lado);
       "default": valor inicial (texto, texto longo, número, caixa de seleção, ou o texto de uma opção);
       "decimals": casas decimais de um número (1-6); "options_columns": opções em N colunas.
@@ -64,9 +78,19 @@ def build_form(template: dict, idform: str, name: str, table: str, sections: lis
     O "id" da seção ou do grupo é o que as regras usam para exibir/ocultar o bloco inteiro.
     table: identificador da tabela nova (minúsculas, sem espaço).
     theme: cores da marca {"brand": "#rrggbb", "accent": "#rrggbb" (opcional)}, gravadas no rótulo do portador do
-      tema; a regra {"theme": true} e a prévia usam essas cores."""
+      tema; a regra {"theme": true} e a prévia usam essas cores.
+    auxiliary: {"visible_to": {"area": "TI.01" | ["TI.01", ...]}} mostra a área auxiliar, na execução, só a
+      quem é de uma dessas áreas (identificador da área no SE); sem isso ela fica oculta para todos. Cria o campo
+      auxiliar "auxvisivel" e a consulta do formulário de mesmo nome; a regra de carregar que usa os dois é gerada
+      pelo rules.build_rules."""
     if not IDENT.match(table):
         raise ValueError("identificador da tabela: minúsculas, números e _, começando por letra (até 16)")
+    vt = (auxiliary or {}).get("visible_to") or {}
+    areas = [vt["area"]] if isinstance(vt.get("area"), str) else vt.get("area")
+    if auxiliary is not None and (set(auxiliary) != {"visible_to"} or set(vt) != {"area"} or not isinstance(areas, list)
+                                  or not areas or not all(isinstance(a, str) and AREA_ID.match(a) for a in areas)):
+        raise ValueError('auxiliary: {"visible_to": {"area": "<identificador da área>" | [...]}} (letras, números, '
+                         f'. - / e espaço, até 50): {auxiliary}')
     if not 600 <= width <= 1400:
         raise ValueError("largura do formulário entre 600 e 1400 px")
     theme = theme or {}
@@ -297,6 +321,23 @@ def build_form(template: dict, idform: str, name: str, table: str, sections: lis
         for f in sec["fields"]:
             (aux.children if f.get("hidden") else visible).append(node(f))
         secs.append(layout.Node("group", [panel(sec["title"], sid)], visible))
+    flat = lambda ns: [m for n in ns for m in (flat(n.children) if n.kind == "group" else [n] if n.kind != "note" else [])]
+    shown = {n.label.strip().casefold() for n in flat(secs)} | \
+        {(it["nmlabel"] or "").strip().casefold() for it in header["fields"]}
+    dup = [n.label for n in flat(aux.children) if n.label.strip().casefold() in shown]
+    if dup:
+        raise ValueError(f"campo auxiliar com o rótulo de um campo visível: {dup}; nas regras use o campo visível "
+                         "(auxiliar é só o que não aparece na tela)")
+    if areas:  # o login entra no campo, a consulta devolve S/N no mesmo campo e a regra de carregar exibe a área
+        flag = node({"id": AUX_FIELD, "label": "Área auxiliar visível (S/N)", "type": "text", "readonly": True})
+        aux.children.append(flag)
+        q = secrets.token_hex(16)  # nmvalue do parâmetro: valor de teste da tela de consultas (ela exige um)
+        F["queryList"] = {q: {"oid": q, "oidrevisionform": rev["oid"], "fgtype": "1", "idquery": AUX_FIELD,
+                              "txquery": area_query(areas), "bninsert": None, "bnupdate": None, "nmuserupdate": None,
+                              "nrversion": "0"}}
+        F["queryParamsList"] = {q: [{"oid": secrets.token_hex(16), "oidquery": q, "oidstructform": flag.items[0]["oid"],
+                                     "idparam": ":ParamLogin", "fgtype": "1", "nmvalue": "login", "nrvalue": None,
+                                     "vlvalue": None, "dtvalue": None, "nrversion": "0"}]}
     # portador do tema visual: a regra {"theme": true} injeta o CSS no lugar do texto dele; o rótulo guarda as cores
     carrier = " ".join(["Tema", *(theme[k] for k in ("brand", "accent") if k in theme)])
     aux.children.append(layout.Node("button", [_new(items_tpl[seform.LABEL], fgtype=seform.BUTTON, nmlabel=carrier,

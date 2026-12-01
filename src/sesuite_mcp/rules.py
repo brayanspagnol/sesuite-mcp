@@ -19,6 +19,7 @@ from . import api
 from .api import SEError
 from .browser import Session
 from .formats import seform
+from .form_builder import AUX_FIELD
 from .formulas import _find, _group, _items, _lit, form_expr, when
 from .workflow import _alerts, legacy_prefix
 
@@ -313,7 +314,7 @@ class _Formula:
             if hide:
                 a.update(show=own + past, hide=future)
             self.add({"when": {"step": step}, "then": {k: v for k, v in a.items() if v}})
-        locked = list(dict.fromkeys(i["column"] for i in self.items if i["readonly"] and i["column"]))
+        locked = list(dict.fromkeys(i["column"] for i in self.items if i["readonly"] and i["column"] and not i["hidden"]))
         if locked:  # habilitar a seção libera tudo nela, inclusive os campos preenchidos por regra
             self.add({"then": {"disable": locked}})
 
@@ -330,6 +331,16 @@ class _Formula:
         ind = lambda ls: ["     " + l for l in ls]
         self.body += [f"SE({self.cond(rule['when'])})", *ind(then), "SENAO", *ind(other), "FIM", ""]
 
+    def auxiliary(self):
+        """Área auxiliar restrita (se_build_form auxiliary.visible_to), como nos formulários reais: o login vai para o
+        campo auxiliar, a consulta do formulário troca pelo S/N "é de uma das áreas" e só então a área aparece."""
+        col, login = self.column(AUX_FIELD), self.value({"from": "usuario_login"})
+        self.pre += [_acao({}, [col], [login]), f"x = QUERYEXECUTE('{AUX_FIELD}';'{AUX_FIELD}=visivel')",
+                     f"auxvis = VALORCAMPO('{self.table}';'{col}')"]  # lido depois da consulta, fora do cache de leituras
+        carrier = ["cssTema"] if any(i["id"] == "cssTema" for i in self.items) else []  # o portador do tema segue oculto
+        self.body += ["SE(auxvis = 'S')", *("     " + l for l in self.actions({"show": ["secAuxiliar"], "hide": carrier})),
+                      "SENAO", "     x = 0", "FIM", ""]
+
     def text(self) -> str:
         return "\n".join(["// gerado pelo sesuite-mcp", *self.pre, "", *self.body, "RETORNO VERDADEIRO"])
 
@@ -343,7 +354,10 @@ def build_rules(doc: dict, rules: list[dict]) -> list[dict]:
     """Regras declarativas -> uma fórmula por evento/item: [{"event", "field", "item", "source"}].
     "alterar" num grupo de opções vira a mesma fórmula no clique de cada opção; "alterar" e "clique" na mesma caixa
     de seleção ou opção são o mesmo evento do SE e viram uma fórmula só.
-    A matriz por etapa ({"stages": ...}) entra no "carregar", na posição em que aparece na lista."""
+    A matriz por etapa ({"stages": ...}) entra no "carregar", na posição em que aparece na lista.
+    Formulário com área auxiliar restrita (consulta "auxvisivel" do se_build_form): o "carregar" gerado termina com a
+    regra que a exibe só para as áreas configuradas; sem regra de carregar na lista, ela só é criada se o formulário
+    ainda não tem uma (a que existe não é substituída)."""
     table, items = _items(doc)
     groups: dict[tuple, tuple[_Formula, list[dict], str]] = {}
     for r in rules:
@@ -360,8 +374,31 @@ def build_rules(doc: dict, rules: list[dict]) -> list[dict]:
         f, _, _ = groups.setdefault(key, (_Formula(table, items), targets, event))
         f.field = field
         f.add(r)
+    F = doc["form"]
+    queries, events = (list(v.values()) if isinstance(v, dict) else v or []
+                       for v in (F.get("queryList"), F.get("efstructformEventList")))
+    load = (EVENTS["carregar"], None)
+    if any(q.get("idquery") == AUX_FIELD for q in queries) and \
+            (load in groups or not any(str(e["fgevent"]) == str(EVENTS["carregar"]) for e in events)):
+        groups.setdefault(load, (_Formula(table, items), [None], "carregar"))[0].auxiliary()
     return [{"event": e, "field": f.field, "item": t and t["oid"], "source": f.text()}
             for f, targets, e in groups.values() for t in targets]
+
+
+def unused_auxiliary(doc: dict, built: list[dict]) -> list[str]:
+    """Avisos: campo ou botão da área auxiliar que nenhuma regra usa (auxiliar só existe se uma regra ou um botão
+    usa). Conta as regras geradas (build_rules) e as que o formulário já tem."""
+    F, items = doc["form"], _items(doc)[1]
+    ev = F.get("efstructformEventList") or []
+    own = {b["item"] for b in built} | {e.get("oidstructform") for e in (ev.values() if isinstance(ev, dict) else ev)}
+    # shortcut: regra antiga que será substituída ainda conta como uso; vale só para quem reescreve regras
+    text = "\n".join([*(b["source"] for b in built), *(r["source"] for r in existing_rules(doc))])
+    name = lambda it: it["column"] or it["ref"] or it["id"]
+    aux = [it for it in items if it["hidden"] and it["id"] != "cssTema"
+           and (it["column"] or it["ref"] or it["type"] == seform.BUTTON) and name(it)]
+    used = {name(it) for it in aux if it["oid"] in own}  # botão com regra de clique; opção de grupo com regra
+    return [f"'{n}' está na área auxiliar, mas nenhuma regra usa: tire do formulário ou use numa regra"
+            for n in dict.fromkeys(map(name, aux)) if n not in used and not re.search(rf"(?<![\w$]){re.escape(n)}(?!\w)", text)]
 
 
 def decode(text: str, doc: dict | None = None) -> str:

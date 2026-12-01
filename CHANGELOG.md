@@ -4,6 +4,20 @@ Todas as mudanças relevantes do sesuite-mcp. O formato segue o [Keep a Changelo
 e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/). Antes da 1.0, uma versão menor
 (0.x.0) pode mudar parâmetros de ferramentas.
 
+## [0.12.0] - 2026-12-01
+
+### Adicionado
+
+- Área auxiliar restrita: `se_build_form(auxiliary={"visible_to": {"area": "<ID da área>"}})` faz a seção
+  auxiliar (campos e botões usados pelas regras) aparecer na execução só para quem é de uma dessas áreas, como a TI
+  que mantém o formulário. O formulário leva uma consulta que confere a área do usuário logado, e o `se_form_rules`
+  põe a regra no "carregar" sozinho. Botões auxiliares executam regra pelo clique.
+- `se_form_rules` avisa campo ou botão auxiliar que nenhuma regra usa.
+
+### Alterado
+
+- Campo auxiliar com o mesmo rótulo de um campo visível é recusado (`se_build_form` e `se_patch_form`).
+
 ## [0.11.0] - 2026-12-01
 
 ### Adicionado
@@ -260,6 +274,7 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 - Liberação de revisão, início de workflow, tarefas e execução de etapas.
 - Documentação em Markdown de processos e formulários; guia do agente (skill, prompt e recursos MCP).
 
+[0.12.0]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.9.0...v0.9.1

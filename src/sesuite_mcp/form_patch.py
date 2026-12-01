@@ -259,6 +259,11 @@ def _add(doc: dict, spec: dict, warn: list):
         {(it.get("idstruct") or "").casefold() for it in items.values()}
     if (field.get("id") or "").casefold() in taken:
         raise ValueError(f"'{field.get('id')}' já existe no formulário (coluna ou item); escolha outro identificador")
+    shown = {(it.get("nmlabel") or "").strip().casefold() for it in items.values()
+             if it.get("fghidden") != "1" and it["fgtype"] not in (seform.PANEL, seform.LABEL)}
+    if field.get("hidden") and (field.get("label") or "").strip().casefold() in shown:
+        raise ValueError(f"campo auxiliar com o rótulo de um campo visível ('{field.get('label')}'): nas regras use o "
+                         "campo visível (auxiliar é só o que não aparece na tela)")
     node, new, attr = _clone(doc, field)
     if field.get("type") == "radio" and any((it.get("idstruct") or "").casefold() in taken for it in new[1:]):
         raise ValueError(f"os identificadores das opções de '{field['id']}' ({field['id']}1...) já existem no formulário")

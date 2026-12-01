@@ -65,7 +65,11 @@ um histórico sempre visível pode vir logo depois da primeira seção). Identif
    (`radio`) para categorias; **subgrupos lado a lado** (`type: "group"`, `size: 4`) para os detalhes de cada
    categoria.
 4. **Uma seção por etapa de atendimento** (Triagem, Tratativa, Validação...), na ordem do processo.
-5. **Campos de apoio** das regras (códigos, auxiliares) com `"hidden": true`.
+5. **Campos de apoio** das regras (códigos, auxiliares) e botões que só executam regra, com `"hidden": true`:
+   vão para a área auxiliar, oculta na execução. Só crie um auxiliar se uma regra ou um botão o usa. Nunca repita
+   um campo da tela (rótulo igual é recusado): nas regras, use o campo visível. Para a TI enxergar e clicar,
+   gere com `auxiliary={"visible_to": {"area": "<ID da área>"}}` (pergunte o ID da área ao usuário; veja
+   docs/REGRAS.md, "Área auxiliar").
 
 Tipos: `text`, `number`, `textarea`, `date`, `hour`, `checkbox`, `radio` (opções fixas), `button`, `note`,
 `group`, `list` (registros de uma tabela que já existe no SE: `"table"`, `"show"`; o import cria o relacionamento
@@ -118,6 +122,9 @@ Cuidados:
   regras do formulário (num arquivo) e envie sempre tudo, não só a regra nova, senão as outras regras do mesmo
   evento somem.
 - Lógica repetida vai num botão oculto (`"hidden": true`) e é chamada com `run` — o padrão dos formulários reais.
+- Área auxiliar visível para a TI (`auxiliary.visible_to` no `se_build_form`): o `se_form_rules` acrescenta
+  sozinho, ao fim do `carregar`, a regra que a exibe. Não escreva essa regra nem oculte `secAuxiliar` à mão.
+  Atenção ao aviso de auxiliar que nenhuma regra usa: tire o campo do JSON. Ocultar não protege: nada sigiloso ali.
 
 ## 4. Processo (`se_build_process`)
 

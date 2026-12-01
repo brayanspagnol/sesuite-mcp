@@ -295,7 +295,8 @@ async def se_reassign_step(record_key: str, step: str, to: str | dict = "me",
 
 @tool(annotations=READ_ONLY)
 def se_build_form(template_seform: str, idform: str, name: str, table: str, sections: list[dict], save_to: str,
-                  header_fields: list[dict] | None = None, width: int = 900, theme: dict | None = None) -> str:
+                  header_fields: list[dict] | None = None, width: int = 900, theme: dict | None = None,
+                  auxiliary: dict | None = None) -> str:
     """Gera (sem importar) um formulário no padrão visual dos formulários grandes do SE.
 
     Layout: cabeçalho com o logo do modelo, título centralizado e quadro de dados à direita (header_fields);
@@ -312,7 +313,8 @@ def se_build_form(template_seform: str, idform: str, name: str, table: str, sect
             importe primeiro um formulário comum sobre ela; design em sesuite://design-visual, receita "Grade").
       size: xs (2 col), s (3), m (4), l (6), xl (8), full (12) ou 1-12; padrão por tipo (texto 4, data 2,
             caixa de seleção 3, botão 2, texto longo/opções/nota/grupo 12). O rótulo nunca fica cortado.
-      "newline": true começa nova linha; "hidden": true leva o campo para a área auxiliar oculta.
+      "newline": true começa nova linha; "hidden": true leva o campo (ou botão que só executa regra) para a área
+      auxiliar oculta; só o que uma regra usa, sem repetir rótulo de campo visível (é recusado).
       Opcionais: "readonly": true (só leitura; use nos campos preenchidos por regra), "help": "dica" (ícone ⓘ),
       "default" (valor inicial; em opção, o texto da opção; não vale para data/hora), "decimals": 1-6 (número
       com casas decimais), "options_columns": n (opções em n colunas), "font": 10-36 (fonte da nota).
@@ -324,10 +326,13 @@ def se_build_form(template_seform: str, idform: str, name: str, table: str, sect
     Blocos exclusivos (ex.: um por categoria): deixe lado a lado e habilite/desabilite por regra; não
     sobreponha, porque o SE decide quem pertence a cada seção pela posição.
     A área auxiliar sempre tem o botão "cssTema", usado pela regra {"theme": true} (veja se_form_rules).
+    auxiliary: {"visible_to": {"area": "<ID da área>" | [...]}} — a área auxiliar aparece na execução só para quem é
+    de uma dessas áreas (ex.: a TI que mantém o formulário); o se_form_rules põe a regra no "carregar" sozinho.
+    Id reservado: auxvisivel. Ocultar não protege: nada sigiloso na área auxiliar.
     Confira o resultado com se_preview_form antes de importar.
     """
     doc = form_builder.build_form(seform.loads(_read(template_seform)), idform, name, table, sections, header_fields,
-                                  width, theme)
+                                  width, theme, auxiliary)
     Path(save_to).expanduser().write_bytes(seform.dumps(doc))
     return f"Formulário {idform} gerado em {save_to}. Confira com se_preview_form e importe com se_import_form."
 
@@ -599,13 +604,16 @@ async def se_form_rules(form_seform: str, rules: list[dict], dry_run: bool = Fal
     edita só as suas seções, as anteriores ficam só leitura e as seguintes ocultas; regras "carregar" depois dela
     ajustam o resultado. Numa mesma regra, ações de seção vêm antes das de campo (o campo prevalece).
     dry_run=true só devolve as fórmulas geradas, sem gravar.
+    Formulário gerado com auxiliary.visible_to: o "carregar" termina com a regra que mostra a área auxiliar só para
+    as áreas configuradas. Campo ou botão auxiliar que nenhuma regra usa vira um aviso no fim ({"avisos": [...]}).
     """
     doc = seform.loads(_read(form_seform))
     built = formrules.build_rules(doc, rules)
+    warn = formrules.unused_auxiliary(doc, built)
     if dry_run:
-        return built
+        return built + ([{"avisos": warn}] if warn else [])
     saved = await formrules.save_rules(session(), doc, built)
-    return [{**res, "source": r["source"]} for res, r in zip(saved, built)]
+    return [{**res, "source": r["source"]} for res, r in zip(saved, built)] + ([{"avisos": warn}] if warn else [])
 
 
 @tool(annotations=DESTRUCTIVE)

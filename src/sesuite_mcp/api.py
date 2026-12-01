@@ -8,6 +8,7 @@ import base64
 import json
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 from .browser import NotLoggedIn, Session
 from .formats import procx, seform
@@ -198,6 +199,8 @@ async def import_form(s: Session, doc: dict, into: dict | None = None) -> dict:
         return await import_form(s, doc, {"oidrevisionform": oidrev, "oidentity": oident})
     if F.get("gridForm"):
         await _grid_columns(s, F, lists, oidrev, oident)
+    if F.get("queryParamsList"):
+        await _query_params(s, F, oidrev, oident)
     return {"form": rev["idform"], "oidrevisionform": oidrev, "oidentity": oident}
 
 
@@ -231,6 +234,42 @@ async def _grid_columns(s: Session, F: dict, lists: dict, oidrevisionform: str, 
             await s.request("POST", url, form={"action": "2", "type": "2", "oid": c["oid"], "idtitle": c["idtitle"] or "",
                                                "nrwidth": str(round(float(want[0]["vlwidth"]))), "oidstructform": c["oidstructform"],
                                                "oidrevisionform": oidrevisionform})
+
+
+async def _query_params(s: Session, F: dict, oidrevisionform: str, oidentity: str) -> None:
+    """O import grava as consultas do formulário (QUERYEXECUTE), mas solta o campo de cada parâmetro: liga de novo
+    ao item de mesmo identificador (do item ou da coluna), pela gravação da tela de consultas (botão Salvar)."""
+    from .workflow import legacy_prefix  # workflow importa este módulo
+    vals = lambda v: list(v.values()) if isinstance(v, dict) else v or []
+
+    def keys(G: dict) -> dict:
+        cols = {a["oidattrmodel"]: a["idname"] for a in G["AttListData"].values()}
+        return {o: it.get("idstruct") or cols.get(it.get("oidattributemodel") or "") for o, it in G["itemList"].items()}
+    E = seform.loads(await export_form(s, oidrevisionform, oidentity))["form"]
+    mine, items = keys(F), {k: o for o, k in keys(E).items() if k}
+    real, lost = {q["idquery"]: q for q in vals(E.get("queryList"))}, []
+    for q in vals(F.get("queryList")):
+        rq = real.get(q["idquery"])
+        bound = [p for p in (F.get("queryParamsList") or {}).get(q["oid"]) or [] if p.get("oidstructform")]
+        if not (rq and bound):
+            lost += [f"consulta '{q['idquery']}' não importada"] if bound else []
+            continue
+        old = {p["idparam"]: p["oid"] for p in (E.get("queryParamsList") or {}).get(rq["oid"]) or []}
+        params = {p["idparam"]: {"oidstructform": items.get(mine.get(p["oidstructform"])), "fgtype": p["fgtype"],
+                                 "value": p.get("nmvalue") or "", "oid": old.get(p["idparam"], "")} for p in bound}
+        lost += [f"{k} de '{q['idquery']}'" for k, v in params.items() if not v["oidstructform"]]
+        params = {k: v for k, v in params.items() if v["oidstructform"]}
+        if not params:
+            continue
+        r = await s.request("POST", f"{await legacy_prefix(s)}form/query/rest/queryAction.php", form={
+            "update": "1", "oid": rq["oid"], "idquery": rq["idquery"],  # a tela manda btoa(encodeURIComponent(sql))
+            "txquery": base64.b64encode(quote(rq["txquery"], safe="-_.!~*'()").encode()).decode(),
+            "paramsquery": json.dumps(params), "orderquery": ""})
+        if not (_json(r, f"consulta '{q['idquery']}'") or {}).get("success"):
+            lost.append(f"'{q['idquery']}' (o SE recusou: {r['body'][:150]})")
+    if lost:
+        raise SEError(f"formulário importado, mas sem o campo de parâmetro das consultas: {lost}; ligue pela tela "
+                      "Consultas do designer")
 
 
 async def _foreign_targets(s: Session, F: dict, into: dict | None) -> dict | None:

@@ -113,6 +113,18 @@ reconhecer a linha. Cada linha é editada no subformulário, uma janela do SE co
 - **Evite:** a mesma informação em grade e em texto longo; grade dentro de subgrupo estreito, lado a lado;
   coluna só com código sem a descrição; total digitado à mão quando dá para somar.
 
+**Área auxiliar (bastidor das regras).** Fica à direita da área visível e oculta na execução. Com
+`auxiliary.visible_to`, só a área configurada (TI) a vê, ao lado do formulário, sem mexer no layout de
+quem preenche. Ela não é uma tela para o usuário, então:
+- Só entra o que uma regra usa: códigos, chaves de busca, marcadores e botões que executam regra. Nada que
+  o usuário precise ver ou preencher, e nenhum campo repetido da tela (rótulo igual é recusado).
+- Os rótulos explicam a função para quem mantém: "Código do cliente (auxiliar)", "Recalcular prazo". O botão
+  começa com o verbo do que a regra faz. Campo de apoio preenchido por regra fica `readonly`.
+- Na ordem em que as regras usam, sem `size`: o MCP arruma a área num quadro estreito (320 px). Sem notas, subgrupos,
+  cor própria ou tema diferente: o tema do formulário já vale ali. O botão `cssTema` continua oculto mesmo para a TI.
+- Se a área fica visível para a TI, não deixe nela nada que quebre o processo quando clicado fora de hora:
+  botão que avança etapa ou limpa dados não é auxiliar.
+
 ## Não faça (marcas de visual genérico de IA)
 
 | Não | No lugar |
@@ -152,5 +164,7 @@ reconhecer a linha. Cada linha é editada no subformulário, uma janela do SE co
 - [ ] Notas: uma frase, específicas, antes do bloco.
 - [ ] Grade: de 3 a 6 colunas que somam a largura da grade, títulos curtos com unidade, altura de 200 a 260 px
       e subformulário curto de uma seção.
+- [ ] Área auxiliar só com o que as regras usam, sem rótulo repetido da tela; `auxiliary.visible_to` com o ID da
+      área de TI quando alguém precisa conferir ou clicar nos botões auxiliares.
 - [ ] Na tela real: título de seção com fio, anel de foco ao navegar com Tab, selo de status legível,
       botão desabilitado distinguível (não só mais claro).

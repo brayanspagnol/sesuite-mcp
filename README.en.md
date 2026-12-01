@@ -304,6 +304,7 @@ Done:
 - [x] "Initiator's manager" executor validated at runtime
 - [x] Lists linked to an existing SE table, in both generated and modified forms
 - [x] Grids (child table) in generated forms, with rows filled by `se_execute_step`
+- [x] Auxiliary area (rule fields and buttons) visible only to one department, such as the IT team that maintains the form
 - [x] Notifications: email message steps, executor notice, due and overdue alerts, process
   emails
 - [x] Visual design skill for forms, with the theme in brand colors

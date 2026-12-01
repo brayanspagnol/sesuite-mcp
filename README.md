@@ -303,6 +303,7 @@ Feito:
 - [x] Executor "gestor do iniciador" validado em execução
 - [x] Listas ligadas a uma tabela que já existe no SE, no formulário gerado e no alterado
 - [x] Grades (tabela filha) em formulários gerados, com linhas preenchidas pelo `se_execute_step`
+- [x] Área auxiliar (campos e botões das regras) visível só para uma área, como a TI que mantém o formulário
 - [x] Notificações: etapas de mensagem por e-mail, aviso ao executor, alertas de vencimento e atraso, e-mails do
   processo
 - [x] Skill de design visual dos formulários, com o tema nas cores da marca

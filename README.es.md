@@ -310,6 +310,7 @@ Hecho:
 - [x] Ejecutor "gestor do iniciador" (gestor del iniciador) validado en ejecución
 - [x] Listas vinculadas a una tabla que ya existe en SE, en el formulario generado y en el modificado
 - [x] Cuadrículas (tabla hija) en formularios generados, con filas llenadas por `se_execute_step`
+- [x] Área auxiliar (campos y botones de las reglas) visible solo para un área, como el equipo de TI que mantiene el formulario
 - [x] Notificaciones: etapas de mensaje por correo electrónico, aviso al ejecutor, alertas de vencimiento y retraso,
   correos del proceso
 - [x] Skill de diseño visual de los formularios, con el tema en los colores de la marca

@@ -22,6 +22,7 @@ def _items(doc: dict) -> tuple[str, list[dict]]:
         {"oid": oid, "type": it["fgtype"], "label": it.get("nmlabel"), "id": it.get("idstruct"),
          "column": cols.get(it.get("oidattributemodel") or ""), "value": it.get("nmvalue"),
          "attr_label": names.get(it.get("oidattributemodel") or ""), "readonly": it.get("fgenabled") == "2",
+         "hidden": it.get("fghidden") == "1",
          # lista: relacionamento com a tabela-lista e a coluna exibida (lidos com VALORLISTA)
          "ref": refs.get(it.get("oidreference") or ""), "refcol": cols.get(it.get("oidattmodeltoview") or "")}
         for oid, it in F["itemList"].items()]
