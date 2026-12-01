@@ -4,6 +4,8 @@
 
 # sesuite-mcp
 
+**Português** · [English](README.en.md) · [Español](README.es.md)
+
 **Servidor MCP para criar formulários, processos e workflows no SoftExpert SE Suite a partir de um agente de IA.**
 
 [![Release](https://img.shields.io/github/v/release/brayanspagnol/sesuite-mcp?label=release)](https://github.com/brayanspagnol/sesuite-mcp/releases)
