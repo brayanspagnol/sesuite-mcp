@@ -31,7 +31,9 @@ async def _form_row(s: Session, idform: str) -> dict:
                         form={"cdview": "-1", "showChild": "", "cdTypeEntity": "", "elms_filters": "",
                               "elms_allfilters": "{}", "bc_quick_filter": idform})
     if r["status"] != 200:
-        raise SEError(f"listagem de formulários: HTTP {r['status']}")
+        hint = (" — o login atual não tem acesso à modelagem de formulário (confira com se_modeling_access; numa "
+                "licença flutuante sem modelagem, troque em 'Alterar licença de acesso' no SE)") if r["status"] == 401 else ""
+        raise SEError(f"listagem de formulários: HTTP {r['status']}{hint}")
     for value, row in _ROW.findall(r["body"]):
         cells = _CELL.findall(row)
         if len(cells) < 8 or _text(cells[5]).upper() != idform.upper():

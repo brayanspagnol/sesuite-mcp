@@ -8,7 +8,7 @@ from .rules import decode, existing_rules
 
 KINDS = {"1": "Atividade", "5": "Início", "8": "Gateway paralelo", "9": "Decisão", "22": "Evento de espera",
          "23": "Evento intermediário", "34": "Término", "40": "Link (envio)", "41": "Link (recebimento)"}
-EXECUTORS = {"1": "Equipe", "4": "Iniciador do workflow"}  # só os tipos confirmados em execução
+EXECUTORS = {"1": "Equipe", "4": "Iniciador do workflow", "13": "Gestor do iniciador"}  # só os tipos confirmados em execução
 # escalonamento por prazo: quem é avisado ou passa a executar (fgnotifiedtype / fgnewexecutertype) e unidade do tempo
 WHO = {"1": "usuário", "2": "área", "3": "função", "4": "área/função", "5": "equipe", "7": "iniciador",
        "8": "gestor do iniciador", "9": "gestor do executor"}
