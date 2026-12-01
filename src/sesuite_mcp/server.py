@@ -8,8 +8,8 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-from . import (api, designer, docs, form_builder, form_patch, instances, preview, process_builder, process_patch,
-               revision, security, workflow)
+from . import (api, datasource, designer, docs, form_builder, form_patch, instances, preview, process_builder,
+               process_patch, revision, security, workflow)
 from . import rules as formrules
 from .api import SEError
 from .browser import Session
@@ -489,6 +489,30 @@ async def se_set_process_security(identifier: str, entries: list[dict], allow_lo
     explícito). O retorno traz startable_by_me, exportable_by_me e avisos quando a gravação tira do usuário logado o
     direito de iniciar ou de exportar. Confirme com o usuário antes de usar em processo que não seja de teste."""
     return await security.set_process_security(session(), identifier, entries, allow_lockout)
+
+
+@tool(annotations=READ_ONLY)
+async def se_rest_sources(identifier: str | None = None) -> list[dict] | dict[str, Any]:
+    """Fontes de dados REST do SE (menu DI001). Sem identifier: todas (oid, identificador, nome, método, quantos
+    parâmetros). Com identifier (exato): a fonte e os parâmetros de envio (REQUEST_BODY, PATH, QUERY, HEADER) e de
+    retorno (RESPONSE_BODY), que a atividade de sistema do processo usa."""
+    if identifier:
+        return await datasource.rest_source(session(), identifier)
+    return await datasource.rest_sources(session())
+
+
+@tool()
+async def se_create_rest_source(identifier: str, name: str, url: str, method: str = "POST",
+                                request_example: dict | list | None = None, response_example: dict | list | None = None,
+                                timeout: int = 1) -> dict[str, Any]:
+    """Cadastra uma fonte de dados REST no SE, como o assistente do menu DI001 (configuração, requisição e resposta).
+    Os parâmetros do corpo e do retorno saem dos exemplos JSON (ex.: {"numero": "SPE-00001", "valor": 1500.5}), com
+    os tipos deduzidos pelo SE. Sem credencial: não ponha token nem senha na URL nem nos exemplos (credencial é
+    cadastrada à parte, no DI004). timeout em minutos (1-120). Mudança de configuração do SE: peça ao usuário a URL,
+    o método, os exemplos de envio e de retorno, o identificador e o nome (não invente nenhum deles) e confirme
+    antes de cadastrar. Devolve a fonte com os parâmetros lidos de volta."""
+    return await datasource.create_rest_source(session(), identifier, name, url, method, request_example,
+                                               response_example, timeout)
 
 
 @tool(annotations=READ_ONLY)

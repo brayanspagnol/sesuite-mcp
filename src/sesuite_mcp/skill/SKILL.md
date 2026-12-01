@@ -201,6 +201,14 @@ processo gerado pelo MCP, ajuste as regras do formulário com `{"step": ...}`. P
 ser refeito com `se_build_process` e importado do mesmo jeito. `se_open_revision(kind="process")` abre a revisão para
 alguém editar na modelagem do SE; com ela aberta o import é recusado até liberar.
 
+## Integração REST (N8N e outros)
+
+Fonte de dados REST = como o SE chama um serviço externo. `se_rest_sources` lista e lê os parâmetros;
+`se_create_rest_source` cadastra. Nunca invente a integração: pergunte ao usuário a URL, o método, um exemplo do
+corpo enviado e da resposta, o identificador e o nome; confirme antes de cadastrar (muda a configuração do SE).
+Credencial vai no SE (DI004), nunca na URL nem nos exemplos. Com um MCP do N8N disponível, dá para criar o webhook
+no N8N e a fonte no SE na mesma conversa, mas a integração vale para qualquer serviço REST, não só o N8N.
+
 ## 7. Documentar e entregar
 
 `se_document_form` e `se_document_process` geram a documentação (campos, seções, regras legíveis, etapas,

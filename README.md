@@ -18,6 +18,7 @@
 [Como funciona](#como-funciona) ·
 [Instalação](#instalação) ·
 [Ferramentas](#ferramentas) ·
+[Integração REST](#integração-rest-n8n-e-outros-serviços) ·
 [Exemplo](#exemplo-um-chamado-completo) ·
 [Roadmap](#roadmap)
 
@@ -163,6 +164,8 @@ cair mesmo assim, chame `se_login`: a janela volta para a tela de login, sem rei
 | `se_process_security` | Lê a lista de segurança do processo (quem inicia, vê e altera) | ✅ |
 | `se_set_process_security` | Grava a lista de segurança do processo a partir de entradas declarativas | ✅ |
 | `se_modeling_access` | Diz se o usuário tem acesso à modelagem de processo e de formulário | ✅ |
+| `se_rest_sources` | Lista as fontes de dados REST do SE ou lê os parâmetros de envio e retorno de uma | ✅ |
+| `se_create_rest_source` | Cadastra uma fonte de dados REST a partir dos exemplos JSON de envio e retorno | ✅ |
 | `se_form_rules` | Cria as regras do formulário a partir de uma descrição declarativa | ✅ |
 | `se_form_rule` | Grava uma fórmula escrita à mão (ao carregar, salvar, alterar campo, clique) | ✅ |
 | `se_export_process` | Exporta um processo pelo identificador | ✅ |
@@ -176,6 +179,33 @@ cair mesmo assim, chame `se_login`: a janela volta para a tela de login, sem rei
 | `se_execute_step` | Executa uma etapa pela tela (regras do formulário rodam), preenchendo pelos rótulos | ✅ |
 | `se_document_process` | Documenta um processo em Markdown | |
 | `se_document_form` | Documenta um formulário em Markdown | |
+
+## Integração REST (N8N e outros serviços)
+
+O SE Suite chama serviços externos por fontes de dados REST (menu DI001). O sesuite-mcp lista essas fontes
+(`se_rest_sources`) e cadastra novas (`se_create_rest_source`) a partir de um exemplo JSON do que é enviado e de
+um exemplo da resposta. Vale para qualquer serviço REST: uma API da empresa, um ERP, um serviço interno do próprio
+SE ou um workflow do N8N.
+
+O cadastro depende do que você informa: o agente não inventa endereço, método nem campos. Antes de cadastrar, ele
+pede:
+
+- a URL do serviço e o método (GET, POST, PUT, DELETE ou PATCH);
+- um exemplo do corpo enviado e um exemplo da resposta (os campos e os tipos saem deles);
+- o identificador e o nome da fonte no SE e o tempo de espera;
+- a credencial, se o serviço exigir: ela é cadastrada no SE (menu DI004), nunca na URL nem nos exemplos.
+
+### Com o N8N
+
+Junto com um servidor MCP do N8N, o mesmo agente monta as duas pontas: cria e publica no N8N o workflow com o
+webhook e cadastra no SE Suite a fonte que aponta para ele. Duas opções:
+
+- o [servidor MCP do próprio N8N](https://docs.n8n.io/advanced-ai/mcp/accessing-n8n-mcp-server/) (Settings >
+  Instance-level MCP), usado nos testes deste projeto;
+- o [n8n-mcp](https://github.com/czlonkowski/n8n-mcp), servidor da comunidade.
+
+Testado: um webhook de eco criado no N8N pelo MCP do N8N e cadastrado no SE Suite com `se_create_rest_source`.
+O uso da fonte numa etapa do processo (atividade de sistema) está em desenvolvimento; veja o [Roadmap](#roadmap).
 
 ## Exemplo: um chamado completo
 
