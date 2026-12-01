@@ -179,6 +179,7 @@ cair mesmo assim, chame `se_login`: a janela volta para a tela de login, sem rei
 | `se_my_tasks` | Lista as etapas pendentes do usuário logado | ✅ |
 | `se_enabled_steps` | Mostra as etapas habilitadas de uma instância e seus botões | ✅ |
 | `se_execute_step` | Executa uma etapa pela tela (regras do formulário rodam), preenchendo pelos rótulos | ✅ |
+| `se_reassign_step` | Troca o executor de uma etapa habilitada (gestor do workflow), por exemplo para você seguir o teste | ✅ |
 | `se_document_process` | Documenta um processo em Markdown | |
 | `se_document_form` | Documenta um formulário em Markdown | |
 

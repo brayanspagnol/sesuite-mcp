@@ -180,6 +180,10 @@ histórico): `examples/kanban/` (`form.json`, `rules.json`, `steps.json`).
 conferir o que as regras preencheram e o histórico da instância para ver quem recebeu a etapa. Não serve para
 etapa com contrassenha, escolha de executor ou aprovação; `ui=false` grava pela API, sem as regras.
 
+Etapa que caiu para outra pessoa (ex.: executor "gestor"): com autorização do usuário, `se_reassign_step(record_key,
+etapa, "me")` e depois `se_execute_step`. Isso tira a tarefa de quem estava com ela; ao relatar, diga "outro
+usuário", sem o nome. Exige ser gestor do workflow do processo.
+
 ## 6. Alterar o que já existe (revisões)
 
 Formulário ou processo homologado só muda numa **revisão nova**; a versão vigente continua valendo até a nova ser

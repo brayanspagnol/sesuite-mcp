@@ -282,6 +282,17 @@ async def se_execute_step(record_key: str, step: str | None = None, action: str 
     return await workflow.execute_step(session(), record_key, step, action, values, ui)
 
 
+@tool(annotations=DESTRUCTIVE)
+async def se_reassign_step(record_key: str, step: str, to: str | dict = "me",
+                           justification: str = "Reatribuída pelo sesuite-mcp") -> dict[str, Any]:
+    """Troca o executor de uma etapa habilitada, como o gestor do workflow (Gestão de workflow > Alterar executor):
+    to = "me" (usuário logado) | {"user": "<matrícula>"} | {"team": "<identificador da equipe>"}. Use quando a etapa
+    caiu para outra pessoa (ex.: executor "gestor") e o usuário autorizou seguir sem esperar; depois execute com
+    se_execute_step. Tira a tarefa de quem estava com ela: confirme com o usuário e não cite o nome do executor
+    anterior. Exige ser gestor do workflow do processo; confere o executor novo e, com "me", a central de tarefas."""
+    return await workflow.reassign_step(session(), record_key, step, to, justification)
+
+
 @tool(annotations=READ_ONLY)
 def se_build_form(template_seform: str, idform: str, name: str, table: str, sections: list[dict], save_to: str,
                   header_fields: list[dict] | None = None, width: int = 900, theme: dict | None = None) -> str:

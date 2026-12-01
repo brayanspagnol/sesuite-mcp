@@ -9,6 +9,7 @@ import json
 import re
 from datetime import datetime
 from html.parser import HTMLParser
+from urllib.parse import unquote, unquote_plus
 
 from playwright.async_api import TimeoutError as PlaywrightTimeout
 
@@ -430,3 +431,81 @@ async def execute_step(s: Session, record_key: str, step: str | None = None, act
                           f"{' '.join(out.get('messages') or _alerts(body)) or 'nenhuma'}")
     return {"executed": st["name"], "action": action, **out,
             "next_steps": [{"name": x["name"], "actions": [a["name"] for a in x["actions"]]} for x in after]}
+
+
+async def reassign_step(s: Session, record_key: str, step: str, to="me",
+                        justification: str = "Reatribuída pelo sesuite-mcp") -> dict:
+    """Troca o executor de uma etapa habilitada, como o gestor do workflow faz em Gestão de workflow (WF004) >
+    atividade habilitada > Alterar executor. to: "me" (usuário logado) | {"user": "<matrícula>"} |
+    {"team": "<identificador da equipe>"}. Exige ser gestor do workflow do processo; confere depois pelo executor
+    atual da etapa e, com "me", pela central de tarefas."""
+    record_key = str(record_key).strip()
+    if to == "me":
+        kind, who = "user", "me"
+    elif isinstance(to, dict) and len(to) == 1:
+        kind, who = next(iter(to.items()))
+    else:
+        kind, who = None, ""
+    who = str(who).strip()
+    if kind not in ("user", "team") or not who:
+        raise ValueError(f'to inválido: {to!r}; use "me", {{"user": "<matrícula>"}} ou {{"team": "<equipe>"}}')
+    steps = [x for x in await enabled_steps(s, record_key) if step in (x["name"], x["identifier"], x["code"])]
+    if len(steps) != 1:
+        raise SEError("etapa ambígua ou não habilitada; habilitadas: "
+                      f"{[x['name'] for x in await enabled_steps(s, record_key)]}")
+    st, pre = steps[0], await legacy_prefix(s)
+    # o link "Alterar executor" da coluna de atividades do WF004 traz o oid da tarefa
+    cols = _json(await s.request("POST", f"{pre}workflow/app/defaultframe/wf_defaultframe_activity_column.php",
+                                 form={"records[]": record_key}), "atividades da instância")
+    grid = ((cols or {}).get("results") or [{}])[0].get(record_key, {}).get("gridColumns") or "{}"
+    links = html.unescape(json.loads(grid).get("activityEnabled") or "")
+    m = re.search(rf'idactivity="{st["code"]}"[^>]*?oidtask="(\w+)"[^>]*changeExecutor', links)
+    if not m:
+        raise SEError(f"a Gestão de workflow não oferece 'Alterar executor' para a etapa '{st['name']}' (só o "
+                      "gestor do workflow do processo pode trocar o executor)")
+    q = f"idobject={st['code']}&idprocess={record_key}&idtask={m.group(1)}"
+    page = (await s.request("GET", f"{pre}workflow/wf_gen_instance/wf_gen_instance_executor_data.php"
+                                   f"?id=activityExecutor&{q}"))["body"]
+    if "wf_gen_instance_executor_action.php" not in page:
+        raise SEError(f"a tela Alterar executor não abriu para a etapa '{st['name']}': "
+                      f"{' '.join(_alerts(page)) or 'sem permissão?'}")
+    if to == "me":  # o botão "seus dados" do campo usuário traz o código do logado
+        me = re.search(r"function fillZoom_nmuser.*?decodeURIComponent\('([^']*)'\)"
+                       r".*?getElementById\('cduser'\)\.value = (\d+);", page, re.S)
+        if not me:
+            raise SEError("a tela Alterar executor não trouxe o usuário logado")
+        label, code = unquote(me.group(1)), me.group(2)
+    else:  # o mesmo autocompletar do campo, pela matrícula ou identificador da equipe ("ID - Nome")
+        tok = re.search(rf"function get_suggsnm{kind}\(bc_value.*?&ZOOM=([^\"]+)\"", page, re.S)
+        r = await s.request("POST", f"{pre}common/baseclass/zoom_rpc.php",
+                            form={"search": who, "ZOOM": unquote(tok.group(1)) if tok else "", "is_safe_zoom": "2"})
+        rows = [(c, unquote_plus(v)) for c, v, *_ in (x.split("|") for x in r["body"].split(";") if "|" in x)]
+        hit = [x for x in rows if x[1].split(" - ")[0].strip().upper() == who.upper()]
+        if len(hit) != 1:
+            raise SEError(f"o SE não achou {'o usuário' if kind == 'user' else 'a equipe'} '{who}' (busca: {len(rows)} "
+                          "resultado(s), nenhum com esse identificador exato)")
+        code, label = hit[0]
+    typ = "3" if kind == "user" else "1"
+    body = {f"{p}{k}": "" for k in ("user", "team", "dept", "position")
+            for p in ("cd", "nm", "hidden_field_to_reset_name_nm")}
+    body.update({f"cd{kind}": code, f"nm{kind}": label, f"hidden_field_to_reset_name_nm{kind}": label,
+                 "typeexecutor": typ, "fgtypeexecutor": typ, "justifActivityExecutor": justification,
+                 "elms_filters": "", "elms_allfilters": "{}"})
+    r = await s.request("POST", f"{pre}workflow/wf_gen_instance/wf_gen_instance_executor_action.php?action=2&type=2"
+                                f"&savetype=activityExecutor&{q}&caption=Atividade+habilitada+%3E+Alterar+executor",
+                        form=body)
+    # executor atual, como a tela Alterar executor carrega: "tipo;cduser;nome;cdteam;..."
+    now = (await s.request("POST", f"{pre}workflow/wf_cafe/modal_rpc.php",
+                           form={"type": "activityExecutor", "idobject": st["code"]}))["body"].strip().split(";")
+    if len(now) < 4 or now[0] != typ or now[1 if kind == "user" else 3] != code:
+        why = " ".join(_alerts(r["body"])) or f"HTTP {r['status']}, sem mensagem"
+        raise SEError(f"o SE não trocou o executor da etapa '{st['name']}': {why}")
+    if to == "me":
+        for _ in range(8):  # a central de tarefas é atualizada de forma assíncrona
+            if any(t["step"] == st["code"] for t in await my_tasks(s)):
+                break
+            await asyncio.sleep(2)
+        else:
+            raise SEError(f"o executor da etapa '{st['name']}' mudou, mas a tarefa não apareceu na central do "
+                          "usuário logado")
+    return {"step": st["name"], "to": to}

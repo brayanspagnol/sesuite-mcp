@@ -184,6 +184,7 @@ llama a `se_login`: la ventana vuelve a la pantalla de inicio de sesión, sin re
 | `se_my_tasks` | Lista las etapas pendientes del usuario conectado | ✅ |
 | `se_enabled_steps` | Muestra las etapas habilitadas de una instancia y sus botones | ✅ |
 | `se_execute_step` | Ejecuta una etapa mediante la pantalla (se ejecutan las reglas del formulario), completando por las etiquetas | ✅ |
+| `se_reassign_step` | Cambia el ejecutor de una etapa habilitada (gestor del workflow), por ejemplo a usted para seguir una prueba | ✅ |
 | `se_document_process` | Documenta un proceso en Markdown | |
 | `se_document_form` | Documenta un formulario en Markdown | |
 

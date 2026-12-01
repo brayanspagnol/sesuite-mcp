@@ -180,6 +180,7 @@ screen, without restarting the server.
 | `se_my_tasks` | Lists the logged-in user's pending steps | ✅ |
 | `se_enabled_steps` | Shows an instance's enabled steps and their buttons | ✅ |
 | `se_execute_step` | Executes a step through the screen (form rules run), filling in by labels | ✅ |
+| `se_reassign_step` | Changes the executor of an enabled step (workflow manager), e.g. to yourself to keep a test going | ✅ |
 | `se_document_process` | Documents a process in Markdown | |
 | `se_document_form` | Documents a form in Markdown | |
 
