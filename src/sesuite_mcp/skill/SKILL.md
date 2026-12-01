@@ -207,10 +207,11 @@ liberada. Confirme com o usuário antes de abrir revisão de algo que não seja 
 2. Mudanças na revisão:
    - **regras**: `se_form_rules` com o arquivo da revisão (mande o conjunto completo de regras);
    - **posição e tamanho**: `se_update_form_layout`;
-   - **incluir, renomear, tirar ou mudar campos** mantendo o layout e as regras: `se_patch_form` sobre o export
-     da revisão e `se_import_form(into_form=identificador)`. Em grupo de opções o SE grava o número da opção: só
-     troque textos ou inclua no fim. Formulário gerado pelo MCP também pode ser refeito com `se_build_form` (mesmos
-     identificadores de coluna) + import na revisão, regravando as regras depois.
+   - **incluir, renomear, tirar ou mudar campos**: `se_patch_form(changes, identifier=...)` altera NO LUGAR a
+     revisão em edição, como o designer do SE: nada é esvaziado, layout, regras e o resto ficam; guarda backup e
+     confere pelo export depois (veja `differences`). É o caminho padrão. Incluir lista ou grade ainda é pelo
+     import (`se_patch_form` sobre o arquivo + `se_import_form(into_form=...)`), que SUBSTITUI a revisão inteira.
+     Em grupo de opções o SE grava o número da opção: só troque textos ou inclua no fim.
 3. `se_release_form` libera (com `name`, renomeia: o import na revisão não muda o nome). Os processos que usam
    o formulário passam a abrir a revisão nova sem mexer neles.
 

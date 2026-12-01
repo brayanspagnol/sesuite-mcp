@@ -379,7 +379,7 @@ def _rename(doc: dict, name: str, label: str, warn: list):
         warn.append(f"regra '{where}' usa o rótulo antigo '{old}' em texto (não muda sozinha): {line}")
 
 
-def _set(doc: dict, name: str, props: dict, warn: list):
+def _set(doc: dict, name: str, props: dict, warn: list, in_place: bool = False):
     items = doc["form"]["itemList"]
     if not isinstance(props, dict) or not props or set(props) - set(SETTABLE):
         raise ValueError(f"'set' de '{name}' aceita {list(SETTABLE)}: {props}")
@@ -396,9 +396,10 @@ def _set(doc: dict, name: str, props: dict, warn: list):
         if not attr:
             raise ValueError(f"'{name}' não tem coluna para receber dica")
         attr["dshelp"] = props["help"] or ""
-        warn.append(f"a dica de '{name}' é da coluna da tabela: o import numa revisão existente não muda colunas que "
-                    "já existem (verificado), então ela só vale importando como formulário novo; no formulário "
-                    "existente, mude a dica pelo SE")
+        if not in_place:
+            warn.append(f"a dica de '{name}' é da coluna da tabela: o import numa revisão existente não muda colunas "
+                        "que já existem (verificado), então pelo arquivo ela só vale importando como formulário novo; "
+                        "no formulário existente, aplique no lugar (se_patch_form com identifier)")
     if attr and {"required", "readonly"} & set(props):
         for _, where, line in _rule_refs(doc, [attr["idname"]]):
             warn.append(f"regra '{where}' também mexe em '{name}' durante a execução: {line}")
@@ -465,14 +466,14 @@ def _options(doc: dict, name: str, labels: list, warn: list):
         warn.append(f"regra '{where}' usa '{name}' (compara o número da opção): {line}")
 
 
-def patch_form(doc: dict, changes: list[dict] | dict) -> tuple[dict, list[str]]:
+def patch_form(doc: dict, changes: list[dict] | dict, in_place: bool = False) -> tuple[dict, list[str]]:
     """Aplica mudanças num formulário exportado, sem gerar de novo: o resto do layout e as regras ficam como estão.
 
     changes: lista aplicada em ordem; cada item tem uma das chaves (campo = coluna, identificador ou rótulo):
       {"rename": {"<campo>": "Novo rótulo"}}   rótulo na tela (seção: a legenda; grupo de opções: a legenda dele)
       {"set": {"<campo>": {"required": true, "readonly": true, "help": "dica"}}}
-         O import numa revisão existente não muda colunas que já existem: rótulo da coluna e "help" de campo
-         antigo ficam como estão no SE (o rótulo na tela muda, porque é do item).
+         "help" é a dica da coluna: no lugar (in_place, designer.edit_form) é gravada; pelo import numa revisão
+         existente colunas que já existem não mudam. O rótulo da coluna não muda nos dois (o da tela muda).
       {"add": {"after": "<campo>" | "section": "<seção>", "field": {spec de campo do se_build_form}}}
          depois do campo: numa linha nova logo abaixo da linha dele; na seção: no fim dela. Abre espaço (desce o
          que está abaixo, a seção cresce, as seções seguintes descem). Identificador: até 16 caracteres, novo.
@@ -485,7 +486,7 @@ def patch_form(doc: dict, changes: list[dict] | dict) -> tuple[dict, list[str]]:
     doc = copy.deepcopy(doc)
     before = overlaps(doc)
     warn: list[str] = []
-    ops = {"rename": _rename, "set": _set, "options": _options}
+    ops = {"rename": _rename, "set": lambda d, n, v, w: _set(d, n, v, w, in_place), "options": _options}
     for change in [changes] if isinstance(changes, dict) else changes:
         for kind, arg in change.items():
             if kind in ops:
@@ -506,4 +507,4 @@ def patch_form(doc: dict, changes: list[dict] | dict) -> tuple[dict, list[str]]:
     if new:
         names = [" x ".join(items[o].get("idstruct") or items[o].get("nmlabel") or o for o in p) for p in new[:5]]
         raise ValueError(f"o layout ficaria com itens sobrepostos: {names}")
-    return doc, warn
+    return doc, list(dict.fromkeys(warn))  # regras repetidas (eventos órfãos de imports) dariam o mesmo aviso várias vezes

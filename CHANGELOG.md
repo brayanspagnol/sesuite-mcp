@@ -4,6 +4,22 @@ Todas as mudanças relevantes do sesuite-mcp. O formato segue o [Keep a Changelo
 e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/). Antes da 1.0, uma versão menor
 (0.x.0) pode mudar parâmetros de ferramentas.
 
+## [0.14.0] - 2026-12-01
+
+### Adicionado
+
+- `se_patch_form(changes, identifier=...)` altera um formulário existente NO LUGAR, na revisão em edição, como o
+  designer do SE: incluir campo (criando a coluna), renomear, obrigatório, só leitura, oculto, dica (gravada na
+  coluna, o que o import não fazia), opções, remover item, posição e tamanho. Nada é esvaziado: layout, regras,
+  colunas de grade, consultas e relacionamentos ficam. Guarda backup antes e confere pelo export depois
+  (`differences`). Incluir lista ou grade ainda é pelo import.
+
+### Corrigido
+
+- O documento do processo mostra o executor "Gestor do iniciador" (antes "tipo 13").
+- Login numa licença sem modelagem dá erro claro em vez de só "HTTP 401".
+- Avisos repetidos do `se_patch_form` saem uma vez só.
+
 ## [0.13.0] - 2026-12-01
 
 ### Adicionado
@@ -283,6 +299,7 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 - Liberação de revisão, início de workflow, tarefas e execução de etapas.
 - Documentação em Markdown de processos e formulários; guia do agente (skill, prompt e recursos MCP).
 
+[0.14.0]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.10.0...v0.11.0

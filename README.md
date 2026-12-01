@@ -158,7 +158,7 @@ cair mesmo assim, chame `se_login`: a janela volta para a tela de login, sem rei
 | `se_update_form_layout` | Aplica um layout novo ao mesmo formulário, pelo designer do SE | ✅ |
 | `se_import_form` | Importa o formulário (novo, ou na revisão em edição de um existente) e salva o export | ✅ |
 | `se_export_form` | Exporta um formulário existente pelo identificador | ✅ |
-| `se_patch_form` | Altera campos de um formulário exportado mantendo layout e regras | |
+| `se_patch_form` | Altera campos de um formulário existente direto na revisão em edição (sem esvaziar nada), ou de um arquivo exportado | |
 | `se_open_revision` | Abre uma revisão nova de formulário ou processo homologado | ✅ |
 | `se_release_form` | Libera a revisão do formulário (e renomeia, se pedido) | ✅ |
 | `se_find_instances` | Busca instâncias (em andamento ou encerradas) por processo, situação, título ou data | ✅ |

@@ -159,7 +159,7 @@ screen, without restarting the server.
 | `se_update_form_layout` | Applies a new layout to the same form, through the SE designer | ✅ |
 | `se_import_form` | Imports the form (new, or into the revision being edited of an existing one) and saves the export | ✅ |
 | `se_export_form` | Exports an existing form by identifier | ✅ |
-| `se_patch_form` | Changes fields of an exported form while keeping layout and rules | |
+| `se_patch_form` | Changes fields of an existing form directly in the revision being edited (nothing is wiped), or of an exported file | |
 | `se_open_revision` | Opens a new revision of an approved form or process | ✅ |
 | `se_release_form` | Releases the form revision (and renames it, if requested) | ✅ |
 | `se_find_instances` | Searches instances (in progress or closed) by process, status, title or date | ✅ |

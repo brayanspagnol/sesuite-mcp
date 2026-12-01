@@ -27,8 +27,9 @@ mcp = MCPServer("sesuite", instructions=(
     "se_preview_form, se_import_form, se_form_rules, se_build_process, se_import_process, se_release_process, "
     "testes com se_start_workflow e se_execute_step. Use um único formulário e um único processo de teste e "
     "atualize no lugar (se_update_form_layout; reimportar o processo cria nova revisão). Para alterar um "
-    "formulário existente: se_open_revision(kind='form'), mudanças (se_form_rules, se_update_form_layout ou "
-    "se_import_form com into_form) e se_release_form. Confirme com o usuário antes de criar tarefas para equipes "
+    "formulário existente: se_open_revision(kind='form'), mudanças NO LUGAR (se_patch_form com identifier, "
+    "se_form_rules, se_update_form_layout) e se_release_form; se_import_form com into_form substitui a revisão inteira "
+    "(só para trocar tudo ou incluir lista/grade). Confirme com o usuário antes de criar tarefas para equipes "
     "reais e antes de abrir revisão de formulário ou processo que não seja de teste. Para mudar um processo "
     "existente sem refazer o desenho: se_export_process, se_patch_process, se_import_process, se_release_process. "
     "Se uma ferramenta disser que a sessão do SE caiu, peça ao usuário para entrar de novo na janela do MCP e chame "
@@ -419,9 +420,10 @@ async def se_import_form(path: str, save_imported_to: str, into_form: str | None
     Sem into_form: cria um formulário novo. into_form="<identificador>": substitui os itens da revisão EM EDIÇÃO
     desse formulário (abra antes com se_open_revision) pelos do arquivo — é assim que se incluem, tiram ou mudam
     campos de um formulário existente. A tabela continua a mesma: colunas de mesmo identificador são
-    reaproveitadas (os dados ficam) e as novas são criadas. As regras da revisão são substituídas pelas do arquivo:
-    para mudar campos mantendo layout e regras use se_patch_form sobre o export da revisão (verificado: regras e
-    colunas antigas ficam); se gerar de novo com se_build_form, regrave as regras com se_form_rules. Colunas que já
+    reaproveitadas (os dados ficam) e as novas são criadas. As regras da revisão são substituídas pelas do arquivo,
+    e colunas de grade e parâmetros de consulta são regravados depois: para mudar campos de um formulário existente
+    prefira se_patch_form(identifier=...), que altera no lugar sem esvaziar a revisão; se gerar de novo com
+    se_build_form, regrave as regras com se_form_rules. Colunas que já
     existem não mudam (rótulo da coluna e dica ficam como estão).
     Campo de lista: liga tabela, coluna e relacionamento pelo identificador antes de mexer na revisão (tabela ou
     coluna inexistente dá erro sem gravar nada). O import do SE não cria o relacionamento: se faltar, o MCP cria
@@ -441,25 +443,37 @@ async def se_import_form(path: str, save_imported_to: str, into_form: str | None
     return {**r, "saved": save_imported_to}
 
 
-@tool(annotations=READ_ONLY)
-def se_patch_form(form_seform: str, changes: list[dict], save_to: str) -> dict[str, Any]:
-    """Altera um formulário exportado sem gerar de novo: o layout (inclusive o feito à mão no SE) e as regras ficam.
+@tool(annotations=DESTRUCTIVE, confirm=lambda a: a["identifier"] and f"Alterar no SE, no lugar, a revisão em edição do formulário {a['identifier']}?")
+async def se_patch_form(changes: list[dict], identifier: str | None = None, form_seform: str | None = None,
+                        save_to: str | None = None) -> dict[str, Any]:
+    """Altera um formulário sem gerar de novo: o layout (inclusive o feito à mão no SE) e as regras ficam.
 
-    form_seform: export da revisão em edição (se_open_revision com save_to, ou se_export_form). Não acessa o SE:
-    grava em save_to; confira com se_preview_form, aplique com se_import_form(save_to, ..., into_form="<id>") — o
-    import mantém as regras do arquivo e as colunas antigas — e libere com se_release_form.
+    identifier="<id do formulário>" (o caminho para formulário existente): muda NO LUGAR a revisão em edição (abra
+    antes com se_open_revision), pelo designer do próprio SE, como quem edita na tela: nada é apagado nem
+    reimportado (regras, eventos, colunas de grade, consultas e o que o export não carrega ficam). Colunas novas são
+    criadas na tabela e "help" grava a dica da coluna. Confere pelo export depois: "differences" vazio = no SE mudou
+    só o pedido. save_to (opcional) recebe esse export; "backup" é o export de antes. Libere com se_release_form.
+    Incluir campo de lista ou de grade ainda não é feito no lugar: use o modo arquivo.
+    form_seform + save_to (sem identifier): não acessa o SE; grava o .seform alterado em save_to (prévia com
+    se_preview_form; aplicar com se_import_form(save_to, ..., into_form), que esvazia e reimporta a revisão).
     changes, em ordem (campo = identificador da coluna, do item ou rótulo):
       {"add": {"after": "area" | "section": "secCard", "field": {spec de campo do se_build_form, sem group}}}
         linha nova logo abaixo da linha do campo (ou no fim da seção); desce o que está abaixo e as seções seguintes.
-        Identificador novo, até 16 caracteres. Aceita campo de lista e de grade (type "list" ou "grid").
-      {"rename": {"area": "Área solicitante"}}   rótulo na tela (seção: legenda; grupo de opções: legenda)
+        Identificador novo, até 16 caracteres. Lista e grade (type "list" ou "grid") só no modo arquivo.
+      {"rename": {"area": "Área solicitante"}}   rótulo na tela (seção: legenda; grupo de opções: legenda); o rótulo
+        da coluna na tabela não muda
       {"set": {"estimativa": {"required": true, "readonly": false, "help": "dica"}}}
       {"remove": "motivobloqueio"}   coluna e dados ficam na tabela; regras do próprio item saem junto
       {"options": {"tipo": ["Melhoria", "Bug", "Tarefa", "Suporte", "Dúvida"]}}   o SE grava o número da opção:
         só troca textos e inclui no fim (tirar ou reordenar é recusado)
-    Limite do SE: o import numa revisão existente não muda colunas que já existem (rótulo da coluna e "help" de
-    campo antigo ficam como estão). Devolve os avisos (regras que citam o que mudou); recusa o que sobreporia itens.
+    Devolve os avisos (regras que citam o que mudou); recusa o que sobreporia itens.
     """
+    if identifier:
+        r = await designer.edit_form(session(), identifier, changes)
+        export = r.pop("export")
+        return {**r, **({"saved": str(_save_export(export, save_to))} if save_to else {})}
+    if not (form_seform and save_to):
+        raise ValueError("informe identifier (alterar no SE, no lugar) ou form_seform e save_to (só o arquivo)")
     doc, warnings = form_patch.patch_form(seform.loads(_read(form_seform)), changes)
     Path(save_to).expanduser().write_bytes(seform.dumps(doc))
     return {"saved": save_to, "warnings": warnings}
@@ -480,8 +494,9 @@ async def se_open_revision(kind: str, identifier: str, save_to: str | None = Non
     """Abre uma revisão nova de um formulário ou processo homologado (o botão "Revisar" do SE); se já houver uma
     em edição, usa a mesma. A versão vigente continua valendo até a nova ser liberada.
 
-    kind: "form" ou "process". Formulário: informe save_to para receber o export da revisão em edição, e mude com
-    se_form_rules, se_update_form_layout ou se_import_form(into_form=...); depois libere com se_release_form.
+    kind: "form" ou "process". Formulário: mude no lugar com se_patch_form(identifier=...), se_form_rules ou
+    se_update_form_layout (se_import_form(into_form=...) substitui tudo); save_to recebe o export da revisão em
+    edição; depois libere com se_release_form.
     Processo: a revisão aberta serve para editar na modelagem do SE; para mudar pelo MCP, gere de novo com
     se_build_process e importe (o import já cria a revisão; com uma revisão aberta ele é recusado).
     Libere com se_release_process.
