@@ -264,14 +264,17 @@ async def se_enabled_steps(record_key: str) -> list[dict]:
 
 @tool(annotations=DESTRUCTIVE)
 async def se_execute_step(record_key: str, step: str | None = None, action: str = "Avançar",
-                          values: dict[str, str | bool | int | float] | None = None, ui: bool = True) -> dict[str, Any]:
+                          values: dict[str, str | bool | int | float | list[dict]] | None = None,
+                          ui: bool = True) -> dict[str, Any]:
     """Executa uma etapa habilitada da instância pela tela da tarefa (iframe invisível, sem abrir aba): as regras
     do formulário rodam (carregar, alterar, salvar) e os obrigatórios são validados como no botão. Recusa do SE
     vira erro com a mensagem (ex.: "O campo [Prazo] deve ser preenchido.") e nada é gravado; campo só leitura
     na etapa também dá erro.
 
     values: campos do formulário da etapa, pelo rótulo exibido (ex.: {"Nome do solicitante": "Ana"}).
-    Caixa de seleção: {"Urgente": true}; grupo de opções: o rótulo da opção escolhida, {"Avaria": true}.
+    Caixa de seleção: {"Urgente": true}; grupo de opções: o rótulo da opção escolhida, {"Avaria": true}; lista:
+    o texto da opção. Grade: {"<título da grade>": [{"<rótulo no subformulário>": valor, ...}, ...]} — as linhas
+    são incluídas antes da etapa (ficam gravadas mesmo se a etapa for recusada) e "grid_rows" confirma.
     Campos não informados mantêm o valor atual. Devolve loaded (valores depois das regras de carregar),
     unknown_fields, messages (avisos das regras) e next_steps. Não serve para etapa com contrassenha, escolha de
     executor ou aprovação. ui=false: grava direto pela API, sem as regras do formulário.
@@ -292,7 +295,10 @@ def se_build_form(template_seform: str, idform: str, name: str, table: str, sect
       type: text, number, textarea ("height"), date, hour, checkbox, radio ("options"), button,
             note (texto de instrução em "text"), group (subgrupo com "title", "id" e "fields"),
             list (lista com os registros de uma tabela que JÁ existe no SE: "table": "<identificador exato da
-            tabela>", "show": "<coluna mostrada>"; sem "default"; opções fixas continuam em radio).
+            tabela>", "show": "<coluna mostrada>"; sem "default"; opções fixas continuam em radio),
+            grid (tabela filha com várias linhas: "table": "<tabela filha>", "columns": ["<coluna>" |
+            {"id", "title", "width"}], "height"; o subformulário da tabela filha precisa existir antes — gere e
+            importe primeiro um formulário comum sobre ela; design em sesuite://design-visual, receita "Grade").
       size: xs (2 col), s (3), m (4), l (6), xl (8), full (12) ou 1-12; padrão por tipo (texto 4, data 2,
             caixa de seleção 3, botão 2, texto longo/opções/nota/grupo 12). O rótulo nunca fica cortado.
       "newline": true começa nova linha; "hidden": true leva o campo para a área auxiliar oculta.
@@ -307,7 +313,7 @@ def se_build_form(template_seform: str, idform: str, name: str, table: str, sect
     Blocos exclusivos (ex.: um por categoria): deixe lado a lado e habilite/desabilite por regra; não
     sobreponha, porque o SE decide quem pertence a cada seção pela posição.
     A área auxiliar sempre tem o botão "cssTema", usado pela regra {"theme": true} (veja se_form_rules).
-    Confira o resultado com se_preview_form antes de importar. Grade (tabela filha) ainda não é gerada.
+    Confira o resultado com se_preview_form antes de importar.
     """
     doc = form_builder.build_form(seform.loads(_read(template_seform)), idform, name, table, sections, header_fields,
                                   width, theme)
@@ -363,6 +369,8 @@ async def se_import_form(path: str, save_imported_to: str, into_form: str | None
     Campo de lista: liga tabela, coluna e relacionamento pelo identificador antes de mexer na revisão (tabela ou
     coluna inexistente dá erro sem gravar nada). O import do SE não cria o relacionamento: se faltar, o MCP cria
     "rel<id do campo>" na tabela do formulário (mudança de esquema que fica no SE, mesmo que o campo saia depois).
+    Grade: cria o relacionamento na tabela filha se faltar, liga o subformulário (o único formulário daquela tabela)
+    e grava as colunas depois do import (o import do SE não grava as colunas da grade).
     """
     s = session()
     into = None
@@ -386,7 +394,7 @@ def se_patch_form(form_seform: str, changes: list[dict], save_to: str) -> dict[s
     changes, em ordem (campo = identificador da coluna, do item ou rótulo):
       {"add": {"after": "area" | "section": "secCard", "field": {spec de campo do se_build_form, sem group}}}
         linha nova logo abaixo da linha do campo (ou no fim da seção); desce o que está abaixo e as seções seguintes.
-        Identificador novo, até 16 caracteres. Aceita campo de lista (type "list", "table", "show").
+        Identificador novo, até 16 caracteres. Aceita campo de lista e de grade (type "list" ou "grid").
       {"rename": {"area": "Área solicitante"}}   rótulo na tela (seção: legenda; grupo de opções: legenda)
       {"set": {"estimativa": {"required": true, "readonly": false, "help": "dica"}}}
       {"remove": "motivobloqueio"}   coluna e dados ficam na tabela; regras do próprio item saem junto

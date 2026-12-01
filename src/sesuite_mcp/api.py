@@ -152,9 +152,7 @@ async def import_form(s: Session, doc: dict, into: dict | None = None) -> dict:
     F = json.loads(json.dumps(doc["form"]))
     rev = next(iter(F["formData"].values()))
     main = F["oidentity"]
-    if F.get("gridForm") or any(it["fgtype"] == seform.GRID for it in F["itemList"].values()):
-        raise SEError("import de formulário com grade ainda não é suportado (lista sim)")
-    lists = await _list_targets(s, F, into)  # antes de esvaziar a revisão: tabela ou coluna errada para aqui
+    lists = await _foreign_targets(s, F, into)  # antes de esvaziar a revisão: tabela ou coluna errada para aqui
     own = {k: a for k, a in F["AttListData"].items() if a["oidentity"] == main}
     if into:
         raw = await export_form(s, into["oidrevisionform"], into["oidentity"])
@@ -198,44 +196,115 @@ async def import_form(s: Session, doc: dict, into: dict | None = None) -> dict:
         raise SEError(f"o SE aceitou o import mas não devolveu o formulário criado: {r['body'][:200]}")
     if lists and "" in lists["relationships"].values():  # formulário novo: a tabela agora existe para ligar as listas
         return await import_form(s, doc, {"oidrevisionform": oidrev, "oidentity": oident})
+    if F.get("gridForm"):
+        await _grid_columns(s, F, lists, oidrev, oident)
     return {"form": rev["idform"], "oidrevisionform": oidrev, "oidentity": oident}
 
 
-async def _list_targets(s: Session, F: dict, into: dict | None) -> dict | None:
-    """Liga as tabelas-lista, as colunas exibidas e os relacionamentos do arquivo aos que existem no SE, pelo
-    identificador; ajusta entityList (newoidentity) em F. O import não cria relacionamento: num formulário existente
-    (into) o que falta é criado antes; num formulário novo vai vazio e import_form refaz o import depois de criar."""
-    from .revision import create_list_relationship, find_table, table_info  # revision importa este módulo
+async def _grid_columns(s: Session, F: dict, lists: dict, oidrevisionform: str, oidentity: str) -> None:
+    """O import não grava as colunas das grades (gridForm, testado com vários mapeamentos): inclui cada uma pela
+    tela de configuração da grade (a mesma rota do botão de incluir coluna) e grava título e largura."""
+    from .workflow import legacy_prefix  # workflow importa este módulo
+    url = f"{await legacy_prefix(s)}form/efms_grid_ribbon/grid_column_action_rpc.php"
+    key = lambda it: it.get("idstruct") or it.get("nmlabel")
+    grids = lambda G: {key(it): it["oid"] for it in G["itemList"].values() if it["fgtype"] == seform.GRID}
+    real = grids(seform.loads(await export_form(s, oidrevisionform, oidentity))["form"])
+    mine, lists = {}, lists or {"entities": {}, "columns": {}}
+    for k, oid in grids(F).items():
+        if k not in real:
+            raise SEError(f"a grade '{k}' não apareceu no formulário importado para incluir as colunas")
+        mine[real[k]] = sorted((c for c in F["gridForm"].values() if c["oidstructform"] == oid), key=lambda c: int(c["nrorderfield"]))
+        for i, c in enumerate(mine[real[k]]):
+            if c.get("oidreference"):
+                raise SEError(f"a grade '{k}' tem coluna de lista ('{c.get('idtitle')}'): ainda não suportada")
+            r = await s.request("POST", url, form={
+                "action": "2", "type": "1", "qtreg": str(i), "idtitle": c["idtitle"] or "", "oidreference": "-1",
+                "oidentity": lists["entities"].get(c["oidentitymodel"], c["oidentitymodel"]),
+                "oidattribute": lists["columns"].get(c["oidattributemodel"], c["oidattributemodel"]),
+                "oidstructform": real[k], "oidrevisionform": oidrevisionform})
+            if r["body"].strip() != "success":
+                raise SEError(f"o SE não incluiu a coluna '{c['idtitle']}' na grade '{k}': {r['body'][:200]}")
+    E = seform.loads(await export_form(s, oidrevisionform, oidentity))["form"]
+    for c in (E.get("gridForm") or {}).values():  # largura: a inclusão grava 100 px
+        want = mine.get(c["oidstructform"], [])[int(c["nrorderfield"]) - 1:][:1]
+        if want and float(want[0]["vlwidth"] or 100) != float(c["vlwidth"] or 100):
+            await s.request("POST", url, form={"action": "2", "type": "2", "oid": c["oid"], "idtitle": c["idtitle"] or "",
+                                               "nrwidth": str(round(float(want[0]["vlwidth"]))), "oidstructform": c["oidstructform"],
+                                               "oidrevisionform": oidrevisionform})
+
+
+async def _foreign_targets(s: Session, F: dict, into: dict | None) -> dict | None:
+    """Liga as tabelas de listas e grades, as colunas usadas, os relacionamentos e os subformulários do arquivo aos
+    que existem no SE, pelo identificador; ajusta F (newoidentity, títulos de coluna vazios, oid do subformulário).
+    O import não cria relacionamento: num formulário existente (into) o que falta é criado antes (lista: na tabela do
+    formulário; grade: na filha); num formulário novo vai vazio e import_form refaz o import depois de criar."""
+    from .revision import create_relationship, find_table, table_info  # revision importa este módulo
     main = F["oidentity"]
     if len(F["entityList"]) == 1:
         return None
-    ents, cols, rels = {}, {}, {}
+    ents, cols, rels, tables = {}, {}, {}, {}
     for k, e in F["entityList"].items():
         if k == main:
             continue
-        t = await find_table(s, e["idname"])
+        t = tables[k] = await find_table(s, e["idname"])
         ents[k] = t["oidentity"]
         e.update(newoidentity=t["oidentity"], newentityname=e["idname"])
         for ak, a in F["AttListData"].items():
-            if a["oidentity"] == k:  # coluna que falta seria criada na tabela-lista: recusa antes
+            if a["oidentity"] == k:  # coluna que falta seria criada na outra tabela: recusa antes
                 if a["idname"] not in t["columns"]:
                     raise SEError(f"a coluna '{a['idname']}' não existe na tabela '{e['idname']}' (colunas: "
                                   f"{', '.join(sorted(t['columns']))})")
                 cols[ak] = t["columns"][a["idname"]]
+    for c in (F.get("gridForm") or {}).values():  # coluna de grade sem título: o rótulo da coluna no SE
+        if not c.get("idtitle") and c["oidentitymodel"] in tables:
+            c["idtitle"] = tables[c["oidentitymodel"]]["labels"].get(F["AttListData"][c["oidattributemodel"]]["idname"])
+    parent = F["entityList"][main]["idname"]
     have = (await table_info(s, into["oidentity"]))["relationships"] if into else []
     for rk, r in (F.get("referenceList") or {}).items():
-        if r["oidentityto"] != main or r["oidentityfrom"] not in ents:
-            raise SEError(f"relacionamento '{r['idname']}' não é de lista (tabela-lista → tabela do formulário)")
-        table = F["entityList"][r["oidentityfrom"]]["idname"]
-        same = next((h for h in have if h["idname"].casefold() == r["idname"].casefold()), None)
-        if same and same["destination"].casefold() != table.casefold():
-            raise SEError(f"a tabela do formulário já tem o relacionamento '{r['idname']}' com a tabela "
-                          f"'{same['destination']}': use outro identificador no campo de lista")
-        if not same and into:
-            same = {"oid": await create_list_relationship(s, into["oidentity"], r["idname"], r["nmdescription"] or r["idname"],
-                                                          ents[r["oidentityfrom"]], table)}
+        if r["oidentityto"] == main and r["oidentityfrom"] in ents:  # lista: a FK fica na tabela do formulário
+            other = r["oidentityfrom"]
+            table = F["entityList"][other]["idname"]
+            where, dest = have, table
+            create = (into["oidentity"], ents[other], table) if into else None  # (tem a FK, aponta para, identificador)
+        elif r["oidentityfrom"] == main and r["oidentityto"] in ents:  # grade: a FK fica na tabela filha
+            other = r["oidentityto"]
+            table = F["entityList"][other]["idname"]
+            where, dest = tables[other]["relationships"], parent
+            create = (ents[other], into["oidentity"], parent) if into else None
+            r["oidsubform"] = await _subform(s, F, r, ents[other], table)
+        else:
+            raise SEError(f"relacionamento '{r['idname']}' não é de lista nem de grade do formulário")
+        same = next((h for h in where if h["idname"].casefold() == r["idname"].casefold()), None)
+        if same and same["destination"].casefold() != dest.casefold():
+            raise SEError(f"o relacionamento '{r['idname']}' já existe ligado à tabela '{same['destination']}': "
+                          "use outro identificador no campo")
+        if not same and create:
+            same = {"oid": await create_relationship(s, create[0], r["idname"], r["nmdescription"] or r["idname"],
+                                                     create[1], create[2])}
         rels[rk] = same["oid"] if same else ""
     return {"entities": ents, "columns": cols, "relationships": rels}
+
+
+async def _subform(s: Session, F: dict, ref: dict, oidentity: str, table: str) -> str | None:
+    """Subformulário da grade: o formulário cuja tabela principal é a filha (o do arquivo, se for um deles). Troca o
+    oid provisório pelo real no item da grade e em refSubForm."""
+    from .revision import table_forms
+    old = ref.get("oidsubform")
+    if not old:
+        return None
+    forms = await table_forms(s, oidentity)
+    real = old if any(f["oidform"] == old for f in forms) else forms[0]["oidform"] if len(forms) == 1 else None
+    if not real:
+        found = ", ".join(f["idform"] for f in forms) or "nenhum"
+        raise SEError(f"a grade '{ref['nmdescription']}' precisa de um subformulário (formulário com a tabela '{table}'): "
+                      f"o SE tem {found}; crie com se_build_form/se_import_form" + (" e deixe um só" if forms else ""))
+    for it in F["itemList"].values():
+        if it.get("oidsubform") == old:
+            it["oidsubform"] = real
+    sub = F.get("refSubForm") or {}
+    if old in sub:
+        sub[real] = {**sub.pop(old), "oidsubform": real}
+    return real
 
 
 async def _clear_form(s: Session, oidrevisionform: str) -> None:

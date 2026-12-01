@@ -5,7 +5,8 @@ Requisitos do modelo: uma seção (FieldSet), um título e um campo de cada tipo
 Se o modelo tiver a imagem do logo (item de imagem ligado a um arquivo-modelo), ela vai para o cabeçalho.
 Caixa de seleção, grupo de opções e botão são derivados do campo de texto e do título quando o modelo não os
 tem. Lista ("list") mostra os registros de uma tabela que já existe no SE: o arquivo leva a tabela, a coluna e o
-relacionamento com OIDs provisórios, que o import (api.import_form) troca pelos reais.
+relacionamento com OIDs provisórios, que o import (api.import_form) troca pelos reais. Grade ("grid") é igual, com
+a tabela filha, o subformulário dela e as colunas mostradas (gridForm, gravadas depois do import).
 """
 import copy
 import re
@@ -48,6 +49,8 @@ def build_form(template: dict, idform: str, name: str, table: str, sections: lis
       {"id": "nome", "label": "Nome", "type": "text", "required": true, "size": "m"}
       tipos: text, number, textarea (height), date, hour, checkbox, radio (options), button,
       list (registros de uma tabela que já existe no SE: "table" = identificador da tabela, "show" = coluna exibida),
+      grid (linhas da tabela filha "table", que já existe com o subformulário dela; "columns": ["coluna" ou
+      {"id", "title", "width" 30-600}], "height"),
       note (texto de instrução: "text"; "font" 10-36 para título de bloco), group (subgrupo com "title" e
       "fields", lado a lado conforme "size").
       size: xs, s, m, l, xl, full ou 1-12 colunas (padrão por tipo); "newline": true começa nova linha;
@@ -88,7 +91,7 @@ def build_form(template: dict, idform: str, name: str, table: str, sections: lis
 
     F["entityList"] = {main: {**F["entityList"][main], "idname": table, "nmdisplayname": name, "dsdescription": "",
                               "txsqlinsert": f"INSERT INTO DYN{table.upper()} (OID, FGSYSTEM, NRVERSION, FGENABLED) VALUES (?, 0, 0, 1)"}}
-    for k in ("referenceList", "referenceConfigFromList", "referenceConfigToList", "refSubForm"):
+    for k in ("referenceList", "referenceConfigFromList", "referenceConfigToList", "refSubForm", "gridForm"):
         F[k] = {}
     for k in ("dataSourceList", "datasetTypeList", "datasetList", "parameterDatasetList", "columnDatasetList",
               "queryList", "queryParamsList", "configParamDatasetList", "persistenceDatasetList",
@@ -141,41 +144,73 @@ def build_form(template: dict, idform: str, name: str, table: str, sections: lis
         else:
             raise ValueError(f"valor padrão não suportado em '{kind}' ({f['label']}): preencha por regra ao carregar")
 
-    def list_field(f: dict, flags: dict) -> layout.Node:
-        """Lista: item tipo 1 ligado por um relacionamento (tabela-lista → tabela do formulário) à coluna exibida."""
-        for k in ("table", "show"):
-            if not IDENT.match(str(f.get(k) or "")):
-                raise ValueError(f"lista '{f['label']}': informe \"{k}\" com o identificador exato da tabela/coluna no SE")
+    def foreign(f: dict, what: str, show: list[str]) -> dict:
+        """Tabela que já existe no SE (lista ou grade) e as colunas usadas, com OIDs provisórios: o import liga aos
+        reais pelo identificador e recusa tabela ou coluna que não existe."""
+        if not IDENT.match(str(f.get("table") or "")) or not all(IDENT.match(str(c or "")) for c in show) or not show:
+            raise ValueError(f"{what} '{f['label']}': informe os identificadores exatos da tabela e das colunas no SE")
         if f["table"] == table:
-            raise ValueError(f"lista '{f['label']}': a tabela-lista não pode ser a do próprio formulário")
-        if f.get("default") is not None:
-            raise ValueError(f"valor padrão não suportado em lista ({f['label']}): preencha por regra")
+            raise ValueError(f"{what} '{f['label']}': a tabela não pode ser a do próprio formulário")
         if seform.TEXT not in items_tpl or "1" not in attrs_tpl:
-            raise ValueError("o formulário-modelo não tem um campo do tipo 'text' (a lista é derivada dele)")
+            raise ValueError("o formulário-modelo não tem um campo do tipo 'text' (lista e grade são derivadas dele)")
         ent, cols = lists.get(f["table"]) or lists.setdefault(f["table"], ({
             **template_entity, "oid": secrets.token_hex(16), "idname": f["table"], "nmdisplayname": f["table"],
             "dsdescription": "", "cdtranslation": None, "oidbytecode": secrets.token_hex(16),
             "oidtempbytecode": secrets.token_hex(16),
             "txsqlinsert": f"INSERT INTO DYN{f['table'].upper()} (OID, FGSYSTEM, NRVERSION, FGENABLED) VALUES (?, 0, 0, 1)"}, {}))
-        if f["show"] not in cols:  # só referência: o import liga à coluna real e recusa se ela não existir
-            a = copy.deepcopy(attrs_tpl["1"])
-            a.update(oid=secrets.token_hex(16), oidattrmodel=secrets.token_hex(16), oidentity=ent["oid"], idname=f["show"],
-                     nmlabel=f["show"], cdtranslation=None, cdtranslationhelp=None, dshelp="", oidefaultvalue=None)
-            attrs[a["oidattrmodel"]] = cols[f["show"]] = a
-        # relacionamento: até 15 caracteres e diferente das colunas da tabela-lista (o SE recusa), como nos reais
-        rid = ("rel" + f["id"])[:15]
+        for c in show:
+            if c not in cols:
+                a = copy.deepcopy(attrs_tpl["1"])
+                a.update(oid=secrets.token_hex(16), oidattrmodel=secrets.token_hex(16), oidentity=ent["oid"], idname=c,
+                         nmlabel=c, cdtranslation=None, cdtranslationhelp=None, dshelp="", oidefaultvalue=None)
+                attrs[a["oidattrmodel"]] = cols[c] = a
+        return {"entity": ent, "columns": cols}
+
+    def relationship(f: dict, src: str, dst: str, subform: str | None = None) -> str:
+        """Relacionamento src → dst (a chave estrangeira fica em dst): até 15 caracteres e diferente das colunas da
+        outra tabela (o SE recusa), como nos reais."""
+        rid = ("rel" + f["id"].lower())[:15]
         if any(r["idname"] == rid for r in F["referenceList"].values()):
-            raise ValueError(f"lista '{f['label']}': os 12 primeiros caracteres do identificador repetem os de outra lista")
+            raise ValueError(f"'{f['label']}': os 12 primeiros caracteres do identificador repetem os de outra lista ou grade")
         ref, cfrom, cto = (secrets.token_hex(16) for _ in range(3))
-        F["referenceList"][ref] = {"oidsubform": None, "oid": ref, "nrversion": "0", "nmdescription": f["label"],
+        F["referenceList"][ref] = {"oidsubform": subform, "oid": ref, "nrversion": "0", "nmdescription": f["label"],
                                    "idname": rid, "fgstatus": "2", "oidconfigfrom": cfrom, "oidconfigto": cto,
-                                   "oidentityfrom": ent["oid"], "oidentityto": main, "fgdisable": "0", "fgdisplayingrid": "0"}
+                                   "oidentityfrom": src, "oidentityto": dst, "fgdisable": "0", "fgdisplayingrid": "0"}
         F["referenceConfigFromList"][cfrom] = {"oid": cfrom, "nrversion": "0", "fgcardinality": "0", "nmname": _fk()}
         F["referenceConfigToList"][cto] = {"oid": cto, "nrversion": "0", "fgcardinality": "1", "nmname": _fk()}
-        F["refSubForm"][""] = dict(F["referenceList"][ref])
+        F["refSubForm"][subform or ""] = dict(F["referenceList"][ref])
+        return ref
+
+    def list_field(f: dict, flags: dict) -> layout.Node:
+        """Lista: item tipo 1 ligado por um relacionamento (tabela-lista → tabela do formulário) à coluna exibida."""
+        if f.get("default") is not None:
+            raise ValueError(f"valor padrão não suportado em lista ({f['label']}): preencha por regra")
+        t = foreign(f, "lista", [f.get("show")])
+        ref = relationship(f, t["entity"]["oid"], main)
         it = _new(items_tpl[seform.TEXT], fgtype=seform.SELECT, nmlabel=f["label"], idstruct=f["id"], nmvalue=None,
-                  oidattributemodel=None, oidattmodeltoview=cols[f["show"]]["oidattrmodel"], oidreference=ref, **flags)
+                  oidattributemodel=None, oidattmodeltoview=t["columns"][f["show"]]["oidattrmodel"], oidreference=ref, **flags)
         return layout.Node("list", [it], size=f.get("size"), newline=bool(f.get("newline")), label=f["label"])
+
+    def grid_field(f: dict, flags: dict) -> layout.Node:
+        """Grade: item tipo 16 com as linhas da tabela filha (relacionamento tabela do formulário → filha) e as
+        colunas mostradas; as linhas são incluídas pelo subformulário da filha (o import acha e liga)."""
+        cols = [c if isinstance(c, dict) else {"id": c} for c in f.get("columns") or []]
+        for c in cols:
+            w = c.get("width")
+            if w is not None and not (isinstance(w, (int, float)) and 30 <= w <= 600):
+                raise ValueError(f"grade '{f['label']}': largura da coluna '{c.get('id')}' entre 30 e 600 px")
+        t = foreign(f, "grade", [c.get("id") for c in cols])
+        sub = secrets.token_hex(16)  # oidform provisório do subformulário
+        ref = relationship(f, main, t["entity"]["oid"], sub)
+        it = _new(items_tpl[seform.TEXT], fgtype=seform.GRID, nmlabel=f["label"], idstruct=f["id"], nmvalue=None,
+                  oidattributemodel=None, oidattmodeltoview=None, oidreference=ref, oidsubform=sub, **flags)
+        for i, c in enumerate(cols, 1):
+            o = secrets.token_hex(16)
+            F["gridForm"][o] = {"nrversion": "0", "idtitle": c.get("title"), "vlwidth": c.get("width"),
+                                "oidstructform": it["oid"], "oidentitymodel": t["entity"]["oid"],
+                                "oidattributemodel": t["columns"][c["id"]]["oidattrmodel"], "nrorderfield": str(i),
+                                "oid": o, "oidreference": None}
+        return layout.Node("grid", [it], height=f.get("height"), label=f["label"])
 
     def panel(title: str | None, ident: str) -> dict:
         return _new(items_tpl[seform.PANEL], nmlabel=title, idstruct=ident)
@@ -195,8 +230,9 @@ def build_form(template: dict, idform: str, name: str, table: str, sections: lis
             gid = f.get("id") or "grp" + _slug(f.get("title") or "Grupo")
             unique(gid, "grupo", SECTION_ID)
             return layout.Node("group", [panel(f.get("title"), gid)], [node(c) for c in f["fields"]], **common)
-        if kind not in (*KINDS, "button", "radio", "list"):
-            raise ValueError(f"tipo de campo '{kind}' não suportado; use {sorted([*KINDS, 'button', 'radio', 'list', 'note', 'group'])}")
+        if kind not in (*KINDS, "button", "radio", "list", "grid"):
+            raise ValueError(f"tipo de campo '{kind}' não suportado; use "
+                             f"{sorted([*KINDS, 'button', 'radio', 'list', 'grid', 'note', 'group'])}")
         unique(f.get("id"), "campo")
         # só leitura: o SE desenha a caixa bloqueada (fgenabled 2, como os campos calculados dos formulários reais)
         flags = {"fgrequired": "1" if f.get("required") else "2", "fgenabled": "2" if f.get("readonly") else "1"}
@@ -204,6 +240,8 @@ def build_form(template: dict, idform: str, name: str, table: str, sections: lis
             return layout.Node("button", [_new(items_tpl[seform.LABEL], fgtype=seform.BUTTON, nmlabel=f["label"], idstruct=f["id"])], **common)
         if kind == "list":
             return list_field(f, flags)
+        if kind == "grid":
+            return grid_field(f, flags)
         if kind == "radio":  # grupo: um atributo numérico, um item por opção com o valor 1..n
             opts = f.get("options") or []
             if len(opts) < 2:
@@ -268,6 +306,12 @@ def build_form(template: dict, idform: str, name: str, table: str, sections: lis
             it["fghidden"] = "1"
     aux.items[0]["fghidden"] = "1"
     ordered = layout.layout(header, secs, aux, width)
+    for it in ordered:  # colunas sem largura dividem o que sobra da largura da grade
+        cols = [c for c in F["gridForm"].values() if c["oidstructform"] == it["oid"]]
+        free = sum(c["vlwidth"] is None for c in cols)
+        rest = float(it["vlwidth"] or 0) - 30 - sum(c["vlwidth"] for c in cols if c["vlwidth"] is not None)
+        for c in cols:
+            c["vlwidth"] = layout._fmt(max(30.0, rest / free) if c["vlwidth"] is None else c["vlwidth"])
     F["entityList"].update({e["oid"]: e for e, _ in lists.values()})
     F["AttListData"] = attrs
     F["itemList"] = {it["oid"]: it for it in ordered}

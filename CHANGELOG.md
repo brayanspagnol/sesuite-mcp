@@ -4,6 +4,18 @@ Todas as mudanças relevantes do sesuite-mcp. O formato segue o [Keep a Changelo
 e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/). Antes da 1.0, uma versão menor
 (0.x.0) pode mudar parâmetros de ferramentas.
 
+## [0.10.0] - 2026-12-01
+
+### Adicionado
+
+- Grade no formulário (`type: "grid"`, `table`, `columns`, `height`): tabela filha com várias linhas, ligada a um
+  subformulário que já existe sobre a tabela filha. O import cria o relacionamento se faltar, liga o subformulário
+  e grava as colunas depois (o import do SE não grava as colunas da grade). Vale também no `add` do
+  `se_patch_form`.
+- `se_execute_step` preenche linhas de grade (`{"<título da grade>": [{...}, ...]}`) e confirma em `grid_rows`.
+- Receita de design de grade na skill de design e em `docs/DESIGN.md` (colunas, larguras, títulos, altura, o que
+  evitar).
+
 ## [0.9.1] - 2026-12-01
 
 ### Adicionado
@@ -240,6 +252,7 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 - Liberação de revisão, início de workflow, tarefas e execução de etapas.
 - Documentação em Markdown de processos e formulários; guia do agente (skill, prompt e recursos MCP).
 
+[0.10.0]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.7.0...v0.8.0

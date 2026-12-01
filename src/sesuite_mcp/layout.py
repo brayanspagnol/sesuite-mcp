@@ -16,7 +16,7 @@ DATE_ICONS, HOUR_W = 40, 70  # o SE desenha calendário e limpar fora da caixa d
 TITLE_FONT, TEXT_FONT, OPT_GAP = 20, 12, 16
 # largura padrão em colunas por tipo de nó
 SPAN = {"text": 4, "list": 4, "number": 2, "date": 2, "hour": 2, "checkbox": 3, "button": 2, "radio": 12, "textarea": 12,
-        "note": 12, "group": 12}
+        "grid": 12, "note": 12, "group": 12}
 SIZES = {"xs": 2, "s": 3, "m": 4, "l": 6, "xl": 8, "full": 12}
 MIN_BOX = {"text": 60, "list": 80, "number": 60, "date": 85 + DATE_ICONS, "hour": HOUR_W}  # caixa mínima em px (dd/mm/aaaa)
 GROW = ("text", "list", "textarea", "radio", "note", "group")  # recebem as colunas que sobram na linha; número e data não
@@ -24,12 +24,12 @@ GROW = ("text", "list", "textarea", "radio", "note", "group")  # recebem as colu
 
 @dataclass
 class Node:
-    kind: str                      # text, list, number, date, hour, checkbox, button, radio, textarea, note, group
+    kind: str                      # text, list, number, date, hour, checkbox, button, radio, textarea, grid, note, group
     items: list = field(default_factory=list)   # itens do designer (radio: legenda + opções; group: o painel)
     children: list = field(default_factory=list)
     size: object = None
     newline: bool = False
-    height: float | None = None    # texto longo
+    height: float | None = None    # texto longo e grade
     label: str = ""
     columns: int | None = None     # opções: colunas fixas
     font: float | None = None      # nota: tamanho da fonte
@@ -96,8 +96,8 @@ def _place(node: Node, x: float, y: float, w: float) -> float:
     if k in ("text", "list", "number", "date", "hour"):
         _put(node.items[0], x, y, _input_w(k, w), FIELD_H)
         return FIELD_H
-    if k == "textarea":
-        h = node.height or 100
+    if k in ("textarea", "grid"):
+        h = node.height or (200 if k == "grid" else 100)
         _put(node.items[0], x, y, w, h)
         return h
     if k == "checkbox":  # alinhada com as caixas dos campos da mesma linha

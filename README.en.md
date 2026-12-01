@@ -302,6 +302,7 @@ Done:
 - [x] System activity (REST integration, e.g. N8N) and REST data source registration
 - [x] "Initiator's manager" executor validated at runtime
 - [x] Lists linked to an existing SE table, in both generated and modified forms
+- [x] Grids (child table) in generated forms, with rows filled by `se_execute_step`
 - [x] Notifications: email message steps, executor notice, due and overdue alerts, process
   emails
 - [x] Visual design skill for forms, with the theme in brand colors
@@ -310,7 +311,6 @@ Done:
 
 Next:
 
-- [ ] Grids (child table) in generated forms
 - [ ] Responsive forms
 
 ## Releases

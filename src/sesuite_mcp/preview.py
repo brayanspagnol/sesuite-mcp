@@ -36,6 +36,9 @@ body{margin:0;background:#e9edf1;font:12px "Open Sans","Noto Sans",Arial,sans-se
 .on.radio:before{background:radial-gradient(#1f6fb2 0 3px,#fff 4px)}.on.check:before{background:#1f6fb2}
 .button{display:flex;align-items:center;justify-content:center;background:#e8e8e8;border:1px solid #999;border-radius:3px}
 .grid{border:1px solid #b7c0c8;background:repeating-linear-gradient(#fff 0 22px,#f3f5f7 22px 44px)}
+.grid>.gt{height:22px;line-height:22px;padding:0 6px;background:#eceff2;font-weight:600}
+.grid>.gh{display:flex;height:22px;line-height:22px;background:#f7f9fa;border-bottom:1px solid #b7c0c8}
+.grid>.gh>span{flex:none;box-sizing:border-box;padding:0 6px;border-right:1px solid #dde3ea;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .other{border:1px dashed #b7c0c8;color:#888;display:flex;align-items:center;justify-content:center}
 """
 
@@ -101,8 +104,13 @@ def form_html(doc: dict, title: str | None = None, theme: dict | None = None) ->
             out.append(f'<div class="it radio{cls}" style="{style}">{label}</div>')
         elif t == seform.BUTTON:
             out.append(f'<div class="it button" style="{style}">{label}</div>')
-        elif t == seform.GRID:
-            out.append(f'<div class="it grid" style="{style}"></div>')
+        elif t == seform.GRID:  # título e cabeçalho com as colunas mostradas (gridForm)
+            cols = sorted((c for c in (F.get("gridForm") or {}).values() if c["oidstructform"] == it["oid"]),
+                          key=lambda c: int(c["nrorderfield"]))
+            head = "".join(f'<span style="width:{float(c["vlwidth"] or 100):.0f}px">'
+                           f'{html.escape(c["idtitle"] or (attrs.get(c["oidattributemodel"]) or {}).get("idname") or "")}</span>'
+                           for c in cols)
+            out.append(f'<div class="it grid" style="{style}"><div class="gt">{label}{marks}</div><div class="gh">{head}</div></div>')
         else:
             out.append(f'<div class="it other" style="{style}">{label or "tipo " + t}</div>')
     name = html.escape(title or f"{rev.get('idform')} - {rev.get('nmform')}")

@@ -308,6 +308,7 @@ Hecho:
 - [x] Actividad de sistema (integración REST, ej.: N8N) y registro de fuentes de datos REST
 - [x] Ejecutor "gestor do iniciador" (gestor del iniciador) validado en ejecución
 - [x] Listas vinculadas a una tabla que ya existe en SE, en el formulario generado y en el modificado
+- [x] Cuadrículas (tabla hija) en formularios generados, con filas llenadas por `se_execute_step`
 - [x] Notificaciones: etapas de mensaje por correo electrónico, aviso al ejecutor, alertas de vencimiento y retraso,
   correos del proceso
 - [x] Skill de diseño visual de los formularios, con el tema en los colores de la marca
@@ -316,7 +317,6 @@ Hecho:
 
 Próximos:
 
-- [ ] Cuadrículas (tabla hija) en formularios generados
 - [ ] Formularios responsivos
 
 ## Versiones

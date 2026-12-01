@@ -301,6 +301,7 @@ Feito:
 - [x] Atividade de sistema (integração REST, ex.: N8N) e cadastro de fontes de dados REST
 - [x] Executor "gestor do iniciador" validado em execução
 - [x] Listas ligadas a uma tabela que já existe no SE, no formulário gerado e no alterado
+- [x] Grades (tabela filha) em formulários gerados, com linhas preenchidas pelo `se_execute_step`
 - [x] Notificações: etapas de mensagem por e-mail, aviso ao executor, alertas de vencimento e atraso, e-mails do
   processo
 - [x] Skill de design visual dos formulários, com o tema nas cores da marca
@@ -309,7 +310,6 @@ Feito:
 
 Próximos:
 
-- [ ] Grades (tabela filha) em formulários gerados
 - [ ] Formulários responsivos
 
 ## Versões

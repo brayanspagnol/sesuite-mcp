@@ -71,6 +71,49 @@ Outros tipos: número 2, data 2, hora 2, caixa de seleção 3, botão 2, texto l
 - **Ocultar deixa espaço vazio**: o SE não reorganiza a tela. Oculte seções inteiras (que ficam no fim, como
   "Tratativa") e prefira desabilitar blocos no meio do formulário.
 
+## Grade (linhas de uma tabela filha)
+
+Para várias linhas do mesmo tipo (itens, parcelas, participantes), use `type: "grid"`. A grade mostra os
+registros de uma tabela filha. Cada linha é incluída e editada no **subformulário**, um formulário comum cuja
+tabela principal é a filha, que o SE abre em janela própria pelos botões da grade.
+
+1. Crie o subformulário com `se_build_form` + `se_import_form` (tabela nova, por exemplo `itenscompra`). Faça um
+   formulário curto, de uma seção, com 600 a 700 px de largura (`width`) e os campos na ordem das colunas.
+   Libere com `se_release_form`.
+2. No formulário principal:
+
+```json
+{"id": "itens", "label": "Itens da solicitação", "type": "grid", "table": "itenscompra",
+ "columns": ["descricao", {"id": "quantidade", "title": "Qtde", "width": 80},
+             {"id": "valor", "title": "Valor (R$)", "width": 110}], "height": 220}
+```
+
+O `se_import_form` liga a tabela e as colunas pelo identificador e acha o subformulário, que precisa ser o único
+formulário da tabela. Ele também cria o relacionamento na tabela filha (`rel` + id da grade) e grava as
+colunas. Coluna sem `title` usa o rótulo da coluna no SE. Coluna sem `width` divide o que sobra da largura.
+
+| Medida | Recomendado | Nas grades reais |
+|---|---|---|
+| Colunas | 3 a 6, as que identificam e somam a linha | 4 a 7; algumas com 16, com rolagem lateral |
+| Largura | a da seção, numa linha própria; colunas somando a largura da grade | 735–975 px; colunas quase sempre em 100 px, com faixa vazia à direita |
+| Coluna | número/quantidade 70–100 px, data/valor 90–120, descrição com o resto | 20–300 px |
+| Título de coluna | até ~15 caracteres, com a unidade ("Valor (R$)") | mediana 12–15; até 37, cortado |
+| Altura | 200–260 px (6 a 8 linhas à vista) | 200–280 px |
+
+- **Ações de linha** são as do SE: Novo, Editar (ou duplo clique), Excluir e Exportar planilha. Não crie
+  botões de linha no formulário.
+- **Números:** o SE não alinha coluna por coluna, e o tema do formulário não entra na grade (quadro próprio
+  do SE). Para os valores lerem bem: coluna estreita, unidade no título e casas decimais (`decimals`) no campo do
+  subformulário.
+- **Na execução**, `se_execute_step` inclui linhas com
+  `{"Itens da solicitação": [{"Descrição": "Caneta", "Quantidade": 20}, ...]}`, usando os rótulos do
+  subformulário. As linhas são gravadas antes da etapa.
+- **Evite:** a mesma informação em grade e em texto longo; grade em subgrupo estreito; mais colunas do que cabem;
+  coluna de código sem a descrição; campos auxiliares repetidos na grade (os de apoio ficam na área auxiliar do
+  subformulário).
+- `se_patch_form` inclui grade (`add`) num formulário existente. Coluna que é lista dentro da grade ainda não é
+  suportada.
+
 ## Tema visual
 
 O tema segue a skill de design (`src/sesuite_mcp/skill_design/SKILL.md`, recurso `sesuite://design-visual`):

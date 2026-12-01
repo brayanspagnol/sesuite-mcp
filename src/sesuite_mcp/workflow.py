@@ -145,11 +145,14 @@ def _inputs(fragment: str) -> list[dict]:
     return p.fields
 
 
+_FORM_TOKEN = re.compile(r"function load_iframe_frame_form_(\w+)\(\) \{\s*var Param = new Array\(\);\s*"
+                         r"Param\.push\(\{name:'ZOOM', value: '([^']+)'\}\)")
+
+
 async def _save_forms(s: Session, pre: str, task_html: str, values: dict) -> list[str]:
     """Preenche e salva os formulários da etapa. values: {rótulo do campo: valor}. Retorna rótulos não achados."""
     pending = dict(values)
-    for oidrev, token in re.findall(r"function load_iframe_frame_form_(\w+)\(\) \{\s*var Param = new Array\(\);\s*"
-                                    r"Param\.push\(\{name:'ZOOM', value: '([^']+)'\}\)", task_html):
+    for oidrev, token in _FORM_TOKEN.findall(task_html):
         page = (await s.request("POST", f"{pre}form/efms_exec_html/form_application.php", form={"ZOOM": token}))["body"]
         m = re.search(r"form_application_action\.php\?[^\"' ]+", page)
         if not m:
@@ -286,11 +289,72 @@ async def _execute_ui(s: Session, pre: str, record_key: str, task: str, act: dic
     return {"loaded": form["loaded"], "unknown_fields": form["unknown"], "messages": msgs}, res["body"]
 
 
-async def _execute_api(s: Session, pre: str, record_key: str, task: str, act: dict, values: dict) -> tuple[dict, str]:
-    """Grava o formulário e posta a ação direto, sem a tela: as regras do formulário não rodam."""
-    page = (await s.request("GET", f"{pre}workflow/wf_task/task_open_activity.php?oid={task}&idprocess={record_key}"
+async def _task_page(s: Session, pre: str, record_key: str, task: str) -> str:
+    return (await s.request("GET", f"{pre}workflow/wf_task/task_open_activity.php?oid={task}&idprocess={record_key}"
                             f"&typeScreen=2&REF=3&classPath=workflow/wf_instance/class.wf_activity_data.inc&cdprod=39"
                             f"&key=instance&className=wf_activity_data&idProcess={record_key}"))["body"]
+
+
+def _grid_lines(page: str) -> int:
+    return sum(v != "-1" for v in re.findall(r'<tr[^>]*\bvalue="([^"]*)"', page))
+
+
+async def _grid_rows(s: Session, pre: str, record_key: str, task: str, values: dict) -> tuple[dict, dict]:
+    """Linhas de grade em values ({"<título ou id da grade>": [{"<rótulo>": valor}, ...]}): cada linha é gravada
+    pelo subformulário da grade, como o botão Novo + Salvar, antes da etapa. Devolve values sem as grades e quantas
+    linhas entraram em cada uma."""
+    grids = {k: v for k, v in values.items() if isinstance(v, list)}
+    if not grids:
+        return values, {}
+    done = {}
+    for _, token in _FORM_TOKEN.findall(await _task_page(s, pre, record_key, task)):
+        form = (await s.request("POST", f"{pre}form/efms_exec_html/form_application.php", form={"ZOOM": token}))["body"]
+        for ident, title, src in re.findall(r"id='grid_title_(\w+)'>(.*?)</div><iframe[^>]*src='(efms_grid\.php[^']*)'", form, re.S):
+            title = html.unescape(re.sub(r"<[^>]+>", "", title)).strip()
+            name = title if title in grids else ident if ident in grids else None
+            if name is None:
+                continue
+            src = f"{pre}form/efms_exec_html/{html.unescape(src)}"
+            grid = (await s.request("GET", src))["body"]
+            new = re.search(r"efms_exec_frame\.php\?action='\+action\+'(&fgpreview=-1&fgapplication='\+fgapplication\+'[^']*)'", grid)
+            keys = [re.search(p, grid) for p in (r"oidreferencegrid=(\w+)';", r"oidentityregowner=(\w+)';", r"oidRevisionForm=(\w+)")]
+            if not new or not all(keys):
+                raise SEError(f"a grade '{title}' não aceita linhas nesta etapa (só leitura?)")
+            ref, owner, sub = (k.group(1) for k in keys)
+            before = _grid_lines(grid)
+            for row in grids.pop(name):
+                frame = (await s.request("GET", f"{pre}form/efms_exec_html/efms_exec_frame.php?action=1"
+                                         + new.group(1).replace("'+fgapplication+'", "sesubworkflow")
+                                         + f"&fgread=2&oidentityreg=-1&oidreferencegrid={ref}&oidentityregowner={owner}"
+                                         f"&oidrevisionform={sub}"))["body"]
+                app = re.search(r"/form/efms_exec_html/(form_application\.php\?[^\"'\\ ]+)", frame)
+                page = (await s.request("GET", f"{pre}form/efms_exec_html/{app.group(1)}"))["body"] if app else ""
+                act = re.search(r"form_application_action\.php\?[^\"' ]+", page)
+                if not act:
+                    raise SEError(f"o subformulário da grade '{title}' não abriu para incluir linha")
+                inputs = _inputs(page)
+                fields = [f for f in inputs if re.fullmatch(r"(field|radiogroup)_[0-9a-f]{32}", f["name"])]
+                labels = {(f["label"] or "").strip() for f in fields}
+                if set(row) - labels:
+                    raise SEError(f"grade '{title}': campos {sorted(set(row) - labels)} não existem no subformulário "
+                                  f"(campos: {sorted(labels - {''})})")
+                body = {f["name"]: str(row[(f["label"] or "").strip()]) if (f["label"] or "").strip() in row
+                        else html.unescape(f["value"]) for f in fields}
+                listed = next((f["value"] for f in inputs if f["name"] == "item_list"), None)
+                body.update(dataset_list="", reference_combobox_list="", reference_zoom_list="", item_file_list="",
+                            item_list=listed if listed is not None else ",".join(f["name"].split("_", 1)[1] for f in fields))
+                await s.request("POST", f"{pre}form/efms_exec_html/{html.unescape(act.group(0))}&type=2", form=body)
+                done[title] = done.get(title, 0) + 1
+            if _grid_lines((await s.request("GET", src))["body"]) < before + done[title]:
+                raise SEError(f"a grade '{title}' não ficou com as linhas novas (obrigatório vazio no subformulário?)")
+    if grids:
+        raise SEError(f"grades não achadas no formulário da etapa: {sorted(grids)}")
+    return {k: v for k, v in values.items() if not isinstance(v, list)}, done
+
+
+async def _execute_api(s: Session, pre: str, record_key: str, task: str, act: dict, values: dict) -> tuple[dict, str]:
+    """Grava o formulário e posta a ação direto, sem a tela: as regras do formulário não rodam."""
+    page = await _task_page(s, pre, record_key, task)
     form = re.search(r'<form name="form" id="form"[^>]*action="([^"]+)"', page)
     suffix = re.search(r"action\+='(&oidprocess=[^']*&save=)'\+type_save", page)
     where = re.search(r"action\+='&_whereautomation=([^']*)'", page)
@@ -319,6 +383,8 @@ async def execute_step(s: Session, record_key: str, step: str | None = None, act
     """Executa uma etapa habilitada da instância (preenchendo o formulário) e devolve as próximas etapas.
 
     step: nome ou identificador da etapa; se omitido, usa a única etapa habilitada.
+    values: {rótulo: valor}; grade: {"<título da grade>": [{"<rótulo no subformulário>": valor}, ...]} — as linhas
+    são incluídas pelo subformulário antes da etapa (ficam gravadas mesmo se a etapa for recusada).
     ui: executa pela tela da tarefa (num iframe invisível, sem abrir aba), com as regras do formulário, a validação
     dos obrigatórios e o retorno "loaded" (valores depois das regras de carregar). ui=False grava direto pela API,
     sem as regras (reserva para quando a tela não serve).
@@ -342,7 +408,10 @@ async def execute_step(s: Session, record_key: str, step: str | None = None, act
         raise SEError(f"a etapa '{st['name']}' não está atribuída ao usuário logado")
 
     pre = await legacy_prefix(s)
-    out, body = await (_execute_ui if ui else _execute_api)(s, pre, record_key, task, act, values or {})
+    values, rows = await _grid_rows(s, pre, record_key, task, values or {})
+    out, body = await (_execute_ui if ui else _execute_api)(s, pre, record_key, task, act, values)
+    if rows:
+        out["grid_rows"] = rows
     after = []
     for i in range(10):  # o motor habilita a etapa seguinte de forma assíncrona (alguns segundos)
         await asyncio.sleep(2)

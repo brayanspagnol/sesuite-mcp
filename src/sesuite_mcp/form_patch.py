@@ -180,14 +180,15 @@ def _clone(doc: dict, spec: dict) -> tuple[layout.Node, list[dict], dict | None]
     new = order[start + 1:end]
     rev = next(iter(F["formData"].values()))["oid"]
     kind = spec.get("type", "text")
+    foreign = kind in ("list", "grid")
     for it in new:
-        it.update(oidrevisionform=rev, fghidden="1" if spec.get("hidden") else "2", oiddatasetmodel=None, oidsubform=None,
-                  **({} if kind == "list" else {"oidreference": None, "oidattmodeltoview": None}))
+        it.update(oidrevisionform=rev, fghidden="1" if spec.get("hidden") else "2", oiddatasetmodel=None,
+                  **({} if foreign else {"oidreference": None, "oidattmodeltoview": None, "oidsubform": None}))
     if kind == "radio":
         new[0]["idstruct"] = None  # a legenda herdaria o identificador do título que serviu de modelo
-    if kind == "list":
-        _merge_list(F, G, new[0])
-        return layout.Node(kind, new, size=spec.get("size"), label=spec.get("label") or ""), new, None
+    if foreign:
+        _merge_foreign(F, G, new[0])
+        return layout.Node(kind, new, size=spec.get("size"), height=spec.get("height"), label=spec.get("label") or ""), new, None
     attr = next(iter(G["AttListData"].values()), None)
     if attr:
         attr["oidentity"] = F["oidentity"]
@@ -196,21 +197,32 @@ def _clone(doc: dict, spec: dict) -> tuple[layout.Node, list[dict], dict | None]
     return node, new, attr
 
 
-def _merge_list(F: dict, G: dict, item: dict):
-    """Lista nova: traz do formulário gerado o relacionamento, a tabela-lista e a coluna exibida (reaproveita a
-    tabela e a coluna se o formulário já tem outra lista delas). O import liga tudo aos OIDs reais."""
+def _merge_foreign(F: dict, G: dict, item: dict):
+    """Lista ou grade nova: traz do formulário gerado o relacionamento, a outra tabela, as colunas usadas e (grade) as
+    colunas da grade, reaproveitando tabela e colunas que o formulário já tem. O import liga tudo aos OIDs reais."""
     ref = G["referenceList"][item["oidreference"]]
     refs = F.get("referenceList") or {}  # export sem lista traz []
     if any(r["idname"] == ref["idname"] for r in refs.values()):
         raise ValueError(f"o formulário já tem o relacionamento '{ref['idname']}': use outro identificador no campo")
-    table = G["entityList"][ref["oidentityfrom"]]
+    grid = item["fgtype"] == seform.GRID
+    table = G["entityList"][ref["oidentityto"] if grid else ref["oidentityfrom"]]
     ent = next((k for k, e in F["entityList"].items() if k != F["oidentity"] and e["idname"] == table["idname"]), table["oid"])
     F["entityList"].setdefault(ent, table)
-    col = G["AttListData"][item["oidattmodeltoview"]]
-    item["oidattmodeltoview"] = next((k for k, a in F["AttListData"].items() if a["oidentity"] == ent
-                                      and a["idname"] == col["idname"]), col["oidattrmodel"])
-    F["AttListData"].setdefault(item["oidattmodeltoview"], {**col, "oidentity": ent})
-    F["referenceList"] = {**refs, ref["oid"]: {**ref, "oidentityfrom": ent, "oidentityto": F["oidentity"]}}
+
+    def column(oid: str) -> str:
+        c = G["AttListData"][oid]
+        k = next((k for k, a in F["AttListData"].items() if a["oidentity"] == ent and a["idname"] == c["idname"]), oid)
+        F["AttListData"].setdefault(k, {**c, "oidentity": ent})
+        return k
+    src, dst = (F["oidentity"], ent) if grid else (ent, F["oidentity"])
+    F["referenceList"] = {**refs, ref["oid"]: {**ref, "oidentityfrom": src, "oidentityto": dst}}
+    if grid:
+        cols = {k: {**c, "oidentitymodel": ent, "oidattributemodel": column(c["oidattributemodel"])}
+                for k, c in G["gridForm"].items() if c["oidstructform"] == item["oid"]}
+        F["gridForm"] = {**(F.get("gridForm") or {}), **cols}
+        F["refSubForm"] = {**(F.get("refSubForm") or {}), item["oidsubform"]: F["referenceList"][ref["oid"]]}
+    else:
+        item["oidattmodeltoview"] = column(item["oidattmodeltoview"])
     for k, cfg in (("referenceConfigFromList", ref["oidconfigfrom"]), ("referenceConfigToList", ref["oidconfigto"])):
         F[k] = {**(F.get(k) or {}), cfg: G[k][cfg]}
 

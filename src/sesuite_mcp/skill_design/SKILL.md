@@ -1,6 +1,6 @@
 ---
 name: sesuite-form-design
-description: Use ao desenhar, revisar ou dar acabamento visual a um formulário do SE Suite gerado com o sesuite-mcp (se_build_form, se_preview_form, regra de tema). Define a paleta a partir da cor da marca, as receitas de cabeçalho, seção de etapa, decisão, histórico e notas, a lista do que não fazer (visual genérico de IA) e o checklist antes de importar.
+description: Use ao desenhar, revisar ou dar acabamento visual a um formulário do SE Suite gerado com o sesuite-mcp (se_build_form, se_preview_form, regra de tema). Define a paleta a partir da cor da marca, as receitas de cabeçalho, seção de etapa, decisão, histórico, notas e grade, a lista do que não fazer (visual genérico de IA) e o checklist antes de importar.
 ---
 
 # Design de formulários do SE Suite
@@ -87,6 +87,32 @@ dividir uma seção longa, prefira subgrupos (`group` com título) a notas com f
 
 **Status.** O estado do processo é texto no selo (`status`), nunca só cor.
 
+**Grade (linhas de uma tabela filha).** Use quando a solicitação tem várias linhas do mesmo tipo (itens,
+parcelas, participantes). Uma linha só, ou opções fixas, são campos comuns. A grade mostra o bastante para
+reconhecer a linha. Cada linha é editada no subformulário, uma janela do SE com os campos dela. Por isso:
+- **Colunas:** de 3 a 6, as que identificam e somam a linha (descrição, quantidade, valor). O resto fica só
+  no subformulário. Mais colunas que a largura gera rolagem lateral; isso acontece nas grades reais com mais
+  de 10 colunas.
+- **Largura:** a grade ocupa a largura da seção, numa linha própria. As colunas preenchem a grade sem sobra:
+  número e quantidade de 70 a 100 px, data e valor de 90 a 120 px, e a descrição fica com o resto (omita
+  `width` nela). Não deixe tudo em 100 px, o padrão do SE, que deixa uma faixa vazia à direita.
+- **Rótulos:** o título da grade diz o que é cada linha, no plural ("Itens da solicitação"), sem "Grade de".
+  Os títulos de coluna são curtos (até ~15 caracteres), em caixa de frase, com a unidade quando houver
+  ("Valor (R$)", "Qtde"). Título omitido usa o rótulo da coluna no SE, que pode ser longo; encurte-o no
+  `title`.
+- **Números e valores:** o SE não alinha coluna por coluna, e o tema do formulário não entra na grade, que é
+  um quadro próprio do SE. Para os números lerem bem: coluna estreita, unidade no título, e casas decimais
+  definidas no campo do subformulário (`decimals`), para todos os valores saírem no mesmo formato.
+- **Altura:** de 200 a 260 px (6 a 8 linhas à vista). Mais que isso empurra o resto da etapa para baixo.
+- **Ações de linha:** são as do SE: Novo, Editar (ou duplo clique), Excluir e Exportar planilha. Não crie
+  botões de linha no formulário.
+- **Subformulário:** formulário curto, de uma seção, na ordem das colunas da grade, com obrigatórios só no
+  que a linha precisa ter. Largura de 600 a 700 px, porque abre como janela. O título diz o que é uma
+  linha, no singular ("Item da solicitação"). Campos de apoio das regras dele ficam na área auxiliar dele;
+  não repita campos auxiliares na grade.
+- **Evite:** a mesma informação em grade e em texto longo; grade dentro de subgrupo estreito, lado a lado;
+  coluna só com código sem a descrição; total digitado à mão quando dá para somar.
+
 ## Não faça (marcas de visual genérico de IA)
 
 | Não | No lugar |
@@ -124,5 +150,7 @@ dividir uma seção longa, prefira subgrupos (`group` com título) a notas com f
 - [ ] Campos preenchidos por regra estão `readonly`; obrigatórios só os da etapa.
 - [ ] Decisão: o resultado vem escrito, e a justificativa é obrigatória no negativo.
 - [ ] Notas: uma frase, específicas, antes do bloco.
+- [ ] Grade: de 3 a 6 colunas que somam a largura da grade, títulos curtos com unidade, altura de 200 a 260 px
+      e subformulário curto de uma seção.
 - [ ] Na tela real: título de seção com fio, anel de foco ao navegar com Tab, selo de status legível,
       botão desabilitado distinguível (não só mais claro).
