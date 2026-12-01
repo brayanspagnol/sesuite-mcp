@@ -75,8 +75,11 @@ async def import_package(s: Session, kind: str, data: bytes, name: str, options:
 async def import_process(s: Session, data: bytes, name: str = "processo.procx") -> dict:
     """Importa um .procx; o processo principal fica com a revisão em andamento (libere com release_process). Os
     processos filhos de subprocesso que vêm no pacote ganham uma revisão nova a cada import e são liberados aqui:
-    "children" diz a revisão liberada de cada um (ou o erro, se a liberação falhou)."""
-    from .workflow import release_process  # workflow importa este módulo
+    "children" diz a revisão liberada de cada um (ou o erro, se a liberação falhou). As atividades de sistema com
+    integração REST no arquivo são configuradas na revisão em andamento: "systems" = [{"step", "cdws"} |
+    {"step", "error"}] (com erro, a etapa ficou sem integração: corrija antes de liberar)."""
+    from .datasource import configure_system_steps  # datasource e workflow importam este módulo
+    from .workflow import release_process
     doc = procx.loads(data)
     procx.check_children(doc)  # sem o export do filho o SE descartaria a etapa de subprocesso calado
     main = procx.main_process(doc)
@@ -90,7 +93,9 @@ async def import_process(s: Session, data: bytes, name: str = "processo.procx") 
                 children.append(await release_process(s, ident))
             except SEError as e:
                 children.append({"process": ident, "error": str(e)})
-    return {**out, "children": children} if children else out
+    # a integração da atividade de sistema não sobrevive ao import do .procx gerado: refeita aqui, antes de liberar
+    systems = await configure_system_steps(s, main["processData"]["pmactivity"].get("idactivity"), main)
+    return {**out, **({"children": children} if children else {}), **({"systems": systems} if systems else {})}
 
 
 async def find_process(s: Session, identifier: str) -> dict | None:

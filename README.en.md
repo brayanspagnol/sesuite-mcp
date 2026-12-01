@@ -208,7 +208,10 @@ webhook in N8N and registers the source pointing to it in SE Suite. Two options:
 - [n8n-mcp](https://github.com/czlonkowski/n8n-mcp), a community server.
 
 Tested: an echo webhook created in N8N through the N8N MCP and registered in SE Suite with `se_create_rest_source`.
-Using the source in a process step (system activity) is in development; see the [Roadmap](#roadmap).
+The source can also become a process step (system activity): `se_build_process` builds the step that sends form
+fields and stores the response, with an error path, and `se_import_process` configures the integration in SE before
+releasing (the SE import drops that part of the file). Tested with the same N8N echo: success stores the response
+and moves on; an error (HTTP 500) goes to the chosen step.
 
 ## Example: a complete ticket
 
@@ -296,6 +299,7 @@ Done:
 - [x] Reorganized process generator and a single condition language for rules and decisions
 - [x] Deadline escalation (executor change and notice after N hours)
 - [x] Subprocess (step that starts another process, waiting or not for it to finish)
+- [x] System activity (REST integration, e.g. N8N) and REST data source registration
 - [x] Lists linked to an existing SE table, in both generated and modified forms
 - [x] Notifications: email message steps, executor notice, due and overdue alerts, process
   emails
@@ -306,7 +310,6 @@ Done:
 Next:
 
 - [ ] Grids (child table) in generated forms
-- [ ] System activity (REST integration, e.g. N8N)
 - [ ] "Initiator's manager" executor validated at runtime
 - [ ] Responsive forms
 

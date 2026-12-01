@@ -207,7 +207,10 @@ webhook e cadastra no SE Suite a fonte que aponta para ele. Duas opções:
 - o [n8n-mcp](https://github.com/czlonkowski/n8n-mcp), servidor da comunidade.
 
 Testado: um webhook de eco criado no N8N pelo MCP do N8N e cadastrado no SE Suite com `se_create_rest_source`.
-O uso da fonte numa etapa do processo (atividade de sistema) está em desenvolvimento; veja o [Roadmap](#roadmap).
+A fonte também vira etapa do processo (atividade de sistema): o `se_build_process` monta a etapa que envia campos do
+formulário e grava o retorno, com um caminho de erro, e o `se_import_process` configura a integração no SE antes de
+liberar (o import do SE descarta essa parte do arquivo). Testado com o mesmo eco do N8N: sucesso grava o retorno e
+segue o fluxo; erro (HTTP 500) vai para a etapa definida.
 
 ## Exemplo: um chamado completo
 
@@ -295,6 +298,7 @@ Feito:
 - [x] Gerador de processo reorganizado e linguagem de condição única para regras e decisões
 - [x] Escalonamento por prazo (troca de executor e aviso depois de N horas)
 - [x] Subprocesso (etapa que inicia outro processo, esperando ou não o fim dele)
+- [x] Atividade de sistema (integração REST, ex.: N8N) e cadastro de fontes de dados REST
 - [x] Listas ligadas a uma tabela que já existe no SE, no formulário gerado e no alterado
 - [x] Notificações: etapas de mensagem por e-mail, aviso ao executor, alertas de vencimento e atraso, e-mails do
   processo
@@ -305,7 +309,6 @@ Feito:
 Próximos:
 
 - [ ] Grades (tabela filha) em formulários gerados
-- [ ] Atividade de sistema (integração REST, ex.: N8N)
 - [ ] Executor "gestor do iniciador" validado em execução
 - [ ] Formulários responsivos
 

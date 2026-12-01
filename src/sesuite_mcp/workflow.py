@@ -350,7 +350,14 @@ async def execute_step(s: Session, record_key: str, step: str | None = None, act
         if not any(x["code"] == st["code"] for x in after) and (after or i >= 4):
             break
     if any(x["code"] == st["code"] for x in after):
-        raise SEError(f"a etapa '{st['name']}' continua habilitada; mensagem do SE: "
-                      f"{' '.join(out.get('messages') or _alerts(body)) or 'nenhuma'}")
+        # a mesma etapa de novo (erro de integração indo para o on_error, retorno para ela mesma): a tarefa executada
+        # sai da central e vem outra; só a MESMA tarefa ainda pendente quer dizer que a ação não andou
+        for _ in range(5):
+            if not any(t["task"] == task for t in await my_tasks(s)):
+                break
+            await asyncio.sleep(2)
+        else:
+            raise SEError(f"a etapa '{st['name']}' continua habilitada; mensagem do SE: "
+                          f"{' '.join(out.get('messages') or _alerts(body)) or 'nenhuma'}")
     return {"executed": st["name"], "action": action, **out,
             "next_steps": [{"name": x["name"], "actions": [a["name"] for a in x["actions"]]} for x in after]}

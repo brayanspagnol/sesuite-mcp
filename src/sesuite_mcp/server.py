@@ -112,7 +112,7 @@ async def se_export_process(identifier: str, save_to: str) -> str:
 
 
 @tool(annotations=READ_ONLY)
-def se_build_process(template_procx: str, form_seform: str, identifier: str, name: str,
+async def se_build_process(template_procx: str, form_seform: str, identifier: str, name: str,
                      steps: list[dict | str], save_to: str, description: str | None = None,
                      security: dict | None = None, process_mail: dict | None = None,
                      children_procx: dict[str, str] | None = None) -> str:
@@ -151,6 +151,11 @@ def se_build_process(template_procx: str, form_seform: str, identifier: str, nam
     "<identificador do processo filho>", "wait": true (o pai espera o filho terminar; false segue logo),
     "share_form": true (o filho usa os dados do formulário do pai), "copy_starter": true (o iniciador do filho é o
     do pai), "to": "<próxima>"} — sem actions nem executor; exige o export do filho em children_procx.
+    Atividade de sistema (chama uma fonte de dados REST do SE, ver se_rest_sources): {"name": "Enviar ao ERP",
+    "system": {"source": "<identificador da fonte>", "send": {"<parâmetro>": "<campo>" | {"value": <fixo>}},
+    "receive": {"<parâmetro de retorno>": "<campo>"}}, "on_error": "<etapa de pessoa>", "to": "<próxima>"} — sem
+    botões nem executor; só parâmetros de primeiro nível; valor fixo nunca é senha/token. Precisa de login: o
+    esquema da fonte é lido do SE. O import (se_import_process) configura a integração na etapa antes de liberar.
     Destinos: nome de outra etapa ou decisão, "@finalizado" ou "@cancelado". Executor padrão: o iniciador.
     Executor definido no formulário: {"field": "<campo com a matrícula>", "name": "Responsável",
     "fallback": {"team": "<equipe>"}} — a etapa vai para quem tem aquela matrícula (campo vazio: para o fallback)
@@ -172,10 +177,13 @@ def se_build_process(template_procx: str, form_seform: str, identifier: str, nam
     O SE só cria a etapa de subprocesso com o filho completo dentro do arquivo: o gerador o embute.
     """
     norm = [{"name": st} if isinstance(st, str) else st for st in steps]
+    ids = {st["system"]["source"] for st in norm if isinstance(st.get("system"), dict) and st["system"].get("source")}
+    sources = {i: await datasource.rest_source(session(), i) for i in sorted(ids)} or None
     doc = process_builder.build_process(procx.loads(_read(template_procx)), identifier, name, norm,
                                         seform.loads(_read(form_seform)), description=description, security=security,
                                         process_mail=process_mail,
-                                        children={k: procx.loads(_read(v)) for k, v in (children_procx or {}).items()})
+                                        children={k: procx.loads(_read(v)) for k, v in (children_procx or {}).items()},
+                                        sources=sources)
     Path(save_to).expanduser().write_bytes(procx.dumps(doc))
     return f"Processo {identifier} gerado em {save_to} com {len(steps)} etapa(s). Importe com se_import_process."
 
@@ -219,11 +227,14 @@ def se_patch_process(process_procx: str, changes: list[dict], save_to: str,
 async def se_import_process(path: str) -> dict[str, Any]:
     """Importa um .procx no SE Suite. O processo entra em revisão; libere com se_release_process.
     Com subprocesso, o import abre uma revisão nova em cada processo filho do arquivo, e ela é liberada aqui:
-    "children" traz a revisão liberada de cada filho (ou o erro)."""
+    "children" traz a revisão liberada de cada filho (ou o erro).
+    Atividade de sistema: o import do SE descarta a integração do arquivo, então ela é configurada aqui, na revisão
+    em andamento, e "systems" diz o que foi feito em cada etapa; uma entrada com "error" é etapa sem integração:
+    corrija antes de liberar."""
     data = _read(path)
     process_builder.validate(procx.loads(data))
     r = await api.import_process(session(), data, Path(path).name)
-    return {k: r[k] for k in ("status", "children") if k in r}
+    return {k: r[k] for k in ("status", "children", "systems") if k in r}
 
 
 @tool(annotations=DESTRUCTIVE)

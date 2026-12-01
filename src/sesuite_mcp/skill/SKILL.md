@@ -208,6 +208,9 @@ Fonte de dados REST = como o SE chama um serviço externo. `se_rest_sources` lis
 corpo enviado e da resposta, o identificador e o nome; confirme antes de cadastrar (muda a configuração do SE).
 Credencial vai no SE (DI004), nunca na URL nem nos exemplos. Com um MCP do N8N disponível, dá para criar o webhook
 no N8N e a fonte no SE na mesma conversa, mas a integração vale para qualquer serviço REST, não só o N8N.
+Etapa que chama a fonte (atividade de sistema): `{"system": {"source", "send", "receive"}, "on_error", "to"}` no
+`se_build_process` (lê o esquema da fonte no SE); o `se_import_process` configura a integração antes de liberar e
+devolve `systems` — entrada com `error` = etapa sem integração, corrija antes de `se_release_process`.
 
 ## 7. Documentar e entregar
 

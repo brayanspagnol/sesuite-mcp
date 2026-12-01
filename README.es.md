@@ -212,8 +212,10 @@ webhook y registra en SE Suite la fuente que apunta a él. Dos opciones:
 - [n8n-mcp](https://github.com/czlonkowski/n8n-mcp), servidor de la comunidad.
 
 Probado: un webhook de eco creado en N8N con el MCP de N8N y registrado en SE Suite con `se_create_rest_source`.
-El uso de la fuente en una etapa del proceso (actividad de sistema) está en desarrollo; consulta la
-[Hoja de ruta](#hoja-de-ruta).
+La fuente también puede ser una etapa del proceso (actividad de sistema): `se_build_process` arma la etapa que
+envía campos del formulario y guarda la respuesta, con un camino de error, y `se_import_process` configura la
+integración en SE antes de liberar (la importación de SE descarta esa parte del archivo). Probado con el mismo eco
+de N8N: el éxito guarda la respuesta y sigue el flujo; el error (HTTP 500) va a la etapa definida.
 
 ## Ejemplo: un ticket completo
 
@@ -303,6 +305,7 @@ Hecho:
 - [x] Generador de procesos reorganizado y lenguaje de condiciones único para reglas y decisiones
 - [x] Escalamiento por plazo (cambio de ejecutor y aviso después de N horas)
 - [x] Subproceso (etapa que inicia otro proceso, esperando o no a que termine)
+- [x] Actividad de sistema (integración REST, ej.: N8N) y registro de fuentes de datos REST
 - [x] Listas vinculadas a una tabla que ya existe en SE, en el formulario generado y en el modificado
 - [x] Notificaciones: etapas de mensaje por correo electrónico, aviso al ejecutor, alertas de vencimiento y retraso,
   correos del proceso
@@ -313,7 +316,6 @@ Hecho:
 Próximos:
 
 - [ ] Cuadrículas (tabla hija) en formularios generados
-- [ ] Actividad de sistema (integración REST, ej.: N8N)
 - [ ] Ejecutor "gestor do iniciador" (gestor del iniciador) validado en ejecución
 - [ ] Formularios responsivos
 

@@ -4,6 +4,22 @@ Todas as mudanças relevantes do sesuite-mcp. O formato segue o [Keep a Changelo
 e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/). Antes da 1.0, uma versão menor
 (0.x.0) pode mudar parâmetros de ferramentas.
 
+## [0.9.0] - 2026-12-01
+
+### Adicionado
+
+- Atividade de sistema no processo (`"system": {"source", "send", "receive"}`, `"on_error"`): a etapa chama uma
+  fonte de dados REST do SE, envia campos do formulário (ou valores fixos) e grava o retorno, com caminho de erro.
+  O `se_build_process` lê o esquema da fonte no SE. Como o import do SE descarta a integração do arquivo, o
+  `se_import_process` a configura na revisão em andamento, pelas mesmas chamadas do assistente da tela, e devolve
+  o que fez em `systems`. Testado com um webhook do N8N: sucesso grava o retorno; erro (HTTP 500) segue o caminho
+  de erro.
+
+### Corrigido
+
+- `se_execute_step` acusava "a etapa continua habilitada" quando a instância voltava para a mesma etapa (por
+  exemplo, erro de integração indo para a etapa anterior).
+
 ## [0.8.0] - 2026-12-01
 
 ### Adicionado
@@ -217,6 +233,7 @@ e as versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/
 - Liberação de revisão, início de workflow, tarefas e execução de etapas.
 - Documentação em Markdown de processos e formulários; guia do agente (skill, prompt e recursos MCP).
 
+[0.9.0]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/brayanspagnol/sesuite-mcp/compare/v0.5.1...v0.6.0
