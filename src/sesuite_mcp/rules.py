@@ -30,6 +30,10 @@ FIELD_OPS = ("enable", "disable", "require", "optional", "show", "hide", "clear"
 GROUP_OPS = {"enable": "Habilitar", "disable": "Desabilitar", "require": "Requerido", "optional": "Não requerido",
              "show": "Exibir", "hide": "Ocultar", "clear": "Limpar"}
 GRAPHIC_OPS = {k: GROUP_OPS[k] for k in ("enable", "disable", "show", "hide")}
+# HABILITARACAOGRID/DESABILITARACAOGRID: o SE grava as ações do grid como 1 a 3 e o compilador só aceita os nomes
+GRID_OPS = ("Incluir", "Alterar", "Excluir")
+# EXECUTESCRIPT: o SE grava o evento como número e o compilador quer o nome; só o 4 (clique) foi conferido
+SCRIPT_EVENTS = {"4": "Clique"}
 SOURCES = {  # valores do contexto do workflow; o compilador do servidor só aceita o nome da opção, não o número
     "usuario": "USUARIOLOGADO('Nome')", "usuario_login": "USUARIOLOGADO('Login')",
     "usuario_matricula": "USUARIOLOGADO('Matrícula')", "iniciador_matricula": "INICIADOR('Matrícula')",
@@ -401,17 +405,52 @@ def unused_auxiliary(doc: dict, built: list[dict]) -> list[str]:
             for n in dict.fromkeys(map(name, aux)) if n not in used and not re.search(rf"(?<![\w$]){re.escape(n)}(?!\w)", text)]
 
 
+_MARK = r"[0-9a-f]{32}_\d+"
+
+
+def _option_items(text: str, F: dict, columns: dict, structs: dict) -> str:
+    """Coluna gravada junto com o item de uma opção (rádio), "<marca da coluna>:<marca do item>": o SE grava assim
+    quando a coluna é escolhida no editor, mas o compilador recusa "coluna:item" no texto (PARÂMETRO INVÁLIDO) e o
+    item costuma ser de uma revisão antiga. Fica só a coluna, que compila, com um comentário na linha de cima dizendo
+    o que saiu."""
+    items = F.get("itemList") or {}
+    out = []
+    for line in text.splitlines(keepends=True):
+        notes = []
+
+        def drop(m):
+            attr, (oid, ref) = columns.get(m.group(1)), structs.get(m.group(2), (None, {}))
+            if not attr or ref.get("fgtype") != seform.RADIO:
+                return m.group(0)
+            it = items.get(oid)
+            where = f"opção '{it.get('nmlabel')}' desta revisão" if it else "de outra revisão do formulário"
+            same = sum(i.get("fgtype") == seform.RADIO and i.get("oidattributemodel") == attr["oidattrmodel"]
+                       for i in items.values())
+            notes.append(f"{oid}, {where}" + (f"; a coluna tem {same} opções: confira o efeito" if same > 1 else ""))
+            return m.group(1)
+
+        line = re.sub(rf"({_MARK}):({_MARK})", drop, line)
+        if notes:
+            indent = re.match(r"[ \t]*", line).group(0)
+            out.append(f"{indent}// sesuite-mcp: abaixo, o SE guardava coluna:item da opção ({' | '.join(notes)}); "
+                       "o texto aceita só a coluna (sesuite://regras)\n")
+        out.append(line)
+    return "".join(out)
+
+
 def decode(text: str, doc: dict | None = None) -> str:
-    """Fórmula exportada (com códigos $NNNNNN e marcadores de campo) -> texto legível."""
+    """Fórmula exportada (com códigos $NNNNNN e marcadores de campo) -> texto legível, que o compilador do SE aceita
+    de volta: operações, ações de grid e eventos de EXECUTESCRIPT gravados como número voltam ao nome, e coluna
+    gravada com o item de uma opção vira só a coluna, com um comentário (veja _option_items)."""
     text = re.sub(r"\$(\d{6})", lambda m: CODES.get(m.group(1), m.group(0)), text or "")
     if doc:
         F = doc["form"]
         ex = F.get("exportFormula") or {}
-        marks = {}
+        marks, columns, structs = {}, {}, {}
         for oid, mark in (ex.get("markAttribList") or {}).items():
             a = next((a for a in F["AttListData"].values() if oid in (a["oid"], a["oidattrmodel"])), None)
             if a:
-                marks[mark] = a["idname"]
+                marks[mark], columns[mark] = a["idname"], a
         for oid, mark in (ex.get("markEntityList") or {}).items():
             e = F["entityList"].get(oid)
             if e:
@@ -425,12 +464,20 @@ def decode(text: str, doc: dict | None = None) -> str:
                 ref = (ex.get(names) or {}).get(oid) or {}
                 if ref.get("idstruct") or ref.get("idname"):
                     marks[mark] = ref.get("idstruct") or ref["idname"]
+                if kind == "markStructList":
+                    structs[mark] = oid, ref
+        text = _option_items(text, F, columns, structs)
         if marks:
-            text = re.sub(r"[0-9a-f]{32}_\d+", lambda m: marks.get(m.group(0), m.group(0)), text)
+            text = re.sub(_MARK, lambda m: marks.get(m.group(0), m.group(0)), text)
     # o SE grava opções como número; volta para os nomes que o compilador aceita (texto copiável)
     ops = {str(i): n for i, n in enumerate(GROUP_OPS.values(), 1)}
     text = re.sub(r"(ACAOGRUPO|ACAOITEMGRAFICO)\(('[^']*');'([\d,]+)'",
                   lambda m: f"{m.group(1)}({m.group(2)};'{','.join(ops.get(x, x) for x in m.group(3).split(','))}'", text)
+    grid = {str(i): n for i, n in enumerate(GRID_OPS, 1)}
+    text = re.sub(r"(HABILITARACAOGRID|DESABILITARACAOGRID)\(('[^']*');'([\d,]+)'",
+                  lambda m: f"{m.group(1)}({m.group(2)};'{','.join(grid.get(x, x) for x in m.group(3).split(','))}'", text)
+    text = re.sub(r"EXECUTESCRIPT\(('[^']*');'(\d+)'\)",
+                  lambda m: f"EXECUTESCRIPT({m.group(1)};'{SCRIPT_EVENTS.get(m.group(2), m.group(2))}')", text)
     for fn, names in OPTION_NAMES.items():
         text = re.sub(rf"\b{fn}\((\d)\)", lambda m, n=names: f"{fn}('{n[int(m.group(1)) - 1]}')"
                       if 0 < int(m.group(1)) <= len(n) else m.group(0), text)
