@@ -231,7 +231,8 @@ Regras que o compilador cobra:
 - funções não podem ser aninhadas (`ANO(HOJE())` não compila): use variáveis intermediárias;
 - texto se junta com `+` (`t = id + ' - ' + nome`); `'\n'` dentro do texto é quebra de linha;
 - algumas funções recebem o **nome** da opção, não o número (o número compila no editor, mas quebra o
-  compilador do servidor): `ATIVIDADE('Identificador')`, `INICIADOR('Login')`, operações de seção por nome.
+  compilador do servidor): `ATIVIDADE('Identificador')`, `INICIADOR('Login')`, operações de seção por nome,
+  ações de grid (`'Incluir,Alterar,Excluir'`) e o evento do `EXECUTESCRIPT` (`'Clique'`).
 
 ### Funções mais usadas
 
@@ -243,6 +244,7 @@ Regras que o compilador cobra:
 | `ACAOGRUPO('idSecao';'ops';'')` | ação em todos os campos de uma seção |
 | `ACAOITEMGRAFICO('id';'ops';valor)` | ação no item gráfico (seção, botão, rótulo); com valor, troca o texto |
 | `EXECUTESCRIPT('idBotao';'Clique')` | executa a regra de clique de um botão |
+| `HABILITARACAOGRID('idGrid';'Incluir,Alterar,Excluir')`, `DESABILITARACAOGRID(...)` | libera / bloqueia incluir, alterar e excluir linhas do grid |
 | `ATIVIDADE('Identificador')` ou `('Nome')` | etapa atual |
 | `USUARIOLOGADO('Login'\|'Matrícula'\|'Nome'\|'Código')` | usuário logado |
 | `INICIADOR('Login'\|'Matrícula'\|'Nome')`, `SOLICITANTE(...)` | iniciador, solicitante |
@@ -288,6 +290,41 @@ Num formulário grande de chamado operacional (cerca de 230 regras) aparecem:
   de dados ligada ao botão), compara com os códigos das áreas e exibe e habilita a seção. É o que
   `auxiliary.visible_to` gera, mais simples: tudo no `carregar`, um campo só.
 - **Aviso ao salvar**: a regra `salvar` confere combinações de campos e avisa o usuário.
+
+### Ler e regravar uma regra que já existe
+
+O SE guarda a fórmula já traduzida: códigos no lugar das funções, marcadores no lugar dos campos e números no
+lugar de algumas opções. O MCP mostra esse texto legível (por exemplo nas regras do `se_document_form`), e esse
+texto deve voltar ao `se_form_rule` sem mudar nada no SE. O que o compilador não reconhece volta como `PARÂMETRO INVÁLIDO: '<valor>' Linha - N`. Ao limpar
+as regras de um formulário real (dezembro de 2026) apareceram três formas que o SE grava e o compilador não aceita
+de volta. A conferência foi pelo `txformula` exportado antes e depois de cada gravação:
+
+| Gravado no SE | Texto lido | Conferido |
+|---|---|---|
+| `HABILITARACAOGRID('idGrid';'1,2,3')`, `DESABILITARACAOGRID(...)` | os nomes: 1 = `Incluir`, 2 = `Alterar`, 3 = `Excluir` | regravar com os nomes deixou no SE os mesmos números de antes |
+| `EXECUTESCRIPT('idBotao';'4')` | `'Clique'` | gravar `'Clique'` guarda 4; os outros números de evento não foram conferidos e ficam como estão |
+| coluna com o item de uma opção (rádio) | só a coluna, com um aviso na linha de cima | a coluna sozinha compila; o SE passa a guardar só a coluna |
+
+**Opção gravada com o item.** Quando a coluna de uma opção é escolhida no editor do SE, ele guarda a coluna e o
+item da opção, em qualquer posição do `ACAO` (habilitar, limpar, preencher...). No compilado aparece como
+`<oid da coluna>:<oid do item>`. Lido ao pé da letra, o texto sai `'coluna:coluna'`, e o compilador recusa. Não
+se achou como escrever o item no texto. Por isso o MCP escreve só a coluna e avisa na linha de cima:
+
+```text
+     // sesuite-mcp: abaixo, o SE guardava coluna:item da opção (11111w1w11, de outra revisão do formulário); o texto aceita só a coluna (sesuite://regras)
+     x = ACAO('';'';'';'';'';'';'';'';'rbsim';resp)
+```
+
+- A coluna sozinha compila e foi gravada assim no formulário real, mas o SE passa a guardar a coluna sem o item.
+  O efeito na tela não foi conferido.
+- No formulário real os itens eram de revisões antigas e não existiam mais na revisão atual. Se o item é da
+  revisão atual, o aviso mostra o rótulo da opção.
+- Ali cada opção tinha a sua coluna, então a coluna já diz qual é a opção. Quando a coluna tem várias opções (o
+  grupo do `se_build_form`: uma coluna, opções 1, 2, 3...), o aviso diz quantas: confira o efeito.
+- Não foi testado escrever `'coluna:idDoItem'` com o identificador do item: os itens vistos não tinham
+  identificador.
+- O aviso não cita a coluna, para quem procura a coluna nas regras achar a instrução. Ele pode ficar na regra
+  regravada (é um comentário) ou sair.
 
 ## Decisões automáticas no processo
 
